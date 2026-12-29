@@ -90,6 +90,53 @@ void run(Graph scene, bool withGuest) {
         if (n.id == "music") n.mute = true;
     test("muted music, raw monitor", measure(scene, false, true, false), false, false, true);
 }
+void checkInserts(const Value& fixture) {
+    auto graph = parseScene(fixture);
+    int measurements = 0;
+    double worst = 0;
+    for (int index = 0; index < int(graph.nodes.size()); ++index) {
+        auto& node = graph.nodes[index];
+        const auto& input = fixture["nodes"][index];
+        expect(node.slots.size() == 5, "missing built-in effect");
+        for (auto& slot : node.slots) {
+            expect(bool(builtin(slot, node.rate, 2)), "built-in settings rejected by DSP");
+            for (const auto& rule : paramRules(slot.type)) {
+                const float value = slot.params.*rule.field;
+                if (input["name"] == "initial")
+                    expect(value == (BuiltinParams{}.*rule.field), "editor default differs from DSP");
+                if (input["name"] == "min") expect(value == rule.min, "editor min differs from DSP");
+                if (input["name"] == "max") expect(value == rule.max, "editor max differs from DSP");
+            }
+            if (slot.type != "eq") continue;
+            for (const auto& point : *input["curve"].getArray()) {
+                auto effect = builtin(slot, node.rate, 2);
+                const double step = 2 * std::numbers::pi * double(point[0]) / node.rate;
+                double in = 0, out = 0;
+                for (int k = 0; k < node.rate; k += 240) {
+                    Block block;
+                    const int n = std::min(node.rate - k, 240);
+                    for (int i = 0; i < n; ++i) {
+                        const float x = .05f * float(std::sin(step * (k + i)));
+                        block[0][i] = x;
+                        if (k + i >= node.rate / 2) in += double(x) * x;
+                    }
+                    effect->process(block, n, {});
+                    for (int i = 0; i < n; ++i) {
+                        expect(block[1][i] == 0, "EQ channel leak");
+                        if (k + i >= node.rate / 2) out += double(block[0][i]) * block[0][i];
+                    }
+                }
+                const auto error = std::abs(10 * std::log10(out / in) - double(point[1]));
+                expect(error < .01, "rendered EQ differs from the displayed curve");
+                worst = std::max(worst, error);
+                ++measurements;
+            }
+        }
+    }
+    expect(measurements == 48, "incomplete EQ checks");
+    std::cout << "Editor parameter bounds and defaults match. " << measurements
+              << " EQ points at 44.1/48 kHz, worst display error " << worst << " dB\n";
+}
 } // namespace
 
 int main() {
@@ -97,9 +144,10 @@ int main() {
         std::string json;
         std::getline(std::cin, json);
         const auto list = juce::JSON::parse(Text::fromUTF8(json.c_str()));
-        expect(list.isArray() && list.size() == 2, "expected both templates from the UI");
+        expect(list.isArray() && list.size() == 3, "expected both templates and effect settings");
         run(parseScene(list[0]), true);
         run(parseScene(list[1]), false);
+        checkInserts(list[2]);
     } catch (const std::exception& error) {
         std::cerr << "Preset audio check failed: " << error.what() << "\n";
         return 1;

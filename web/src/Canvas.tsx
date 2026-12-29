@@ -5,6 +5,7 @@ import { bounds, align, cable, curve, magnet, midX, midY, output, size } from '.
 import {
   nameOf,
   conversion,
+  isPhysical,
   feedbackPath,
   hasSrc,
   impact,
@@ -75,7 +76,7 @@ function WirePath({ scene, w, dim, on }: { scene: Scene; w: Wire; dim: boolean; 
   const route = cable(scene, w)
   const src = hasSrc(a, b)
   const plugin = b.slots.find((p) => p.id === w.plugin)
-  const inactive = w.plugin && (plugin?.bypass || s.faults[w.plugin])
+  const inactive = w.plugin && (b.bypass || plugin?.bypass || s.faults[w.plugin])
   const color = inactive ? '#687387' : w.plugin ? '#F59E0B' : w.tap !== 'post' ? '#2DD4BF' : a.color
   const tag = w.plugin
     ? inactive
@@ -412,8 +413,8 @@ export function Canvas() {
         const y = Math.min(...scene.nodes.filter((n) => n.kind === kind).map((n) => n.y))
         return (
           Number.isFinite(y) && (
-            <div key={kind} className="band" style={{ top: view.y + y * view.z - 26 }}>
-              {label} {document.documentElement.lang !== 'en' && <b>{en}</b>}
+            <div key={kind} className="band" style={{ top: view.y + y * view.z - (view.z < 0.9 ? 19 : 24) }}>
+              {label} {view.z >= 0.9 && document.documentElement.lang !== 'en' && <b>{en}</b>}
               <i />
             </div>
           )
@@ -450,6 +451,8 @@ export function Canvas() {
                 'node',
                 n.kind,
                 status,
+                isPhysical(n.device) ? 'physical' : '',
+                n.bypass ? 'direct' : '',
                 n.compact ? 'compact' : '',
                 s.selected.includes(n.id) ? 'selected' : '',
                 near ? 'near' : '',

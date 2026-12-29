@@ -39,6 +39,14 @@
 .live-card .node-name {
   font-size: 16px;
 }
+.live-name,
+.mini-name {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+}
 .goes {
   display: flex;
   align-items: center;
@@ -232,6 +240,26 @@
   text-overflow: ellipsis;
   text-align: center;
 }
+.mini-name {
+  gap: 2px;
+}
+.minibar:not(.row) .mini-name {
+  margin-inline: -4px;
+}
+.mini-name .mixer-switch {
+  flex: none;
+  padding: 0;
+  height: 15px;
+  width: 14px;
+  margin-right: 0;
+}
+.mini-name .mixer-switch .led {
+  width: 7px;
+  height: 7px;
+}
+.row .mini-name {
+  max-width: 84px;
+}
 .mini-track .meter {
   flex: none;
   height: 5px;
@@ -260,6 +288,10 @@
 }
 .row .mini-track {
   padding: 4px 7px;
+}
+.row .mini-track .mute {
+  width: auto;
+  min-width: 34px;
 }
 .row .mini-track .meter {
   width: 25px;

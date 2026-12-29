@@ -162,13 +162,53 @@
 .inspect-plugin .flex {
   gap: 4px;
 }
-.inspect-plugin strong,
+.inspect-plugin .inspect-name,
 .send-row strong {
   flex: 1;
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
   font-size: 12px;
+}
+.inspect-plugin .inspect-name {
+  display: block;
+  min-width: 0;
+  height: 22px;
+  padding: 0;
+  text-align: left;
+  border: 0;
+  background: transparent;
+}
+.bypass-info {
+  margin-bottom: 10px;
+}
+.hardware-format .device-channels {
+  margin: 10px 0 7px;
+  gap: 4px;
+}
+.hardware-format .device-channels button {
+  height: 26px;
+  font-size: 11px;
+}
+.input-peaks {
+  border-top: 1px solid var(--border);
+  margin-top: 8px;
+  padding-top: 7px;
+}
+.input-side {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 4px;
+  font-size: 10px;
+}
+.input-side > b {
+  width: 8px;
+  color: var(--sub);
+}
+.input-side code {
+  width: 6ch;
+  text-align: right;
 }
 .inspect-plugin .power {
   width: 12px;
@@ -300,6 +340,132 @@
 }
 .popover.plugins {
   width: 345px;
+}
+.popover.settings {
+  width: 354px;
+  padding: 16px;
+}
+.effect-title,
+.effect-param,
+.effect-actions,
+.mono-options button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.effect-title {
+  align-items: flex-start;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.effect-title h3 {
+  margin: 0 0 3px;
+  font-size: 16px;
+}
+.effect-title > div {
+  border-left: 3px solid var(--accent);
+  padding-left: 9px;
+  overflow-wrap: anywhere;
+}
+.effect-settings p {
+  font-size: 11px;
+  line-height: 1.6;
+  margin: 10px 0;
+}
+.effect-settings .aux-note {
+  border-radius: 8px;
+}
+.effect-actions {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  justify-content: space-between;
+}
+.effect-actions button {
+  font-size: 11.5px;
+  height: 29px;
+}
+.effect-actions button:first-child:not([aria-pressed='true']) svg {
+  color: var(--ok);
+}
+.eq-response {
+  display: block;
+  background: var(--well);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  width: 100%;
+  margin: 12px 0;
+}
+.eq-response line {
+  stroke: var(--border);
+}
+.eq-response text {
+  font: 500 9px var(--mono);
+  fill: var(--sub);
+}
+.effect-param {
+  min-height: 38px;
+}
+.effect-param label {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 650;
+}
+.effect-param input[type='range'] {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.param-number {
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--well);
+  display: flex;
+  width: 91px;
+  align-items: baseline;
+  padding-right: 7px;
+  gap: 4px;
+}
+.param-number span {
+  color: var(--sub);
+  font-size: 10px;
+  width: 26px;
+}
+.param-number input {
+  background: transparent;
+  padding: 5px 0;
+  border: 0;
+  font: 650 12px var(--mono);
+  width: 54px;
+  text-align: right;
+}
+.param-number input::-webkit-inner-spin-button {
+  display: none;
+}
+.mono-options {
+  display: grid;
+  gap: 6px;
+}
+.mono-options button {
+  height: 39px;
+  justify-content: flex-start;
+}
+.mono-options code {
+  width: 87px;
+  text-align: left;
+}
+.mono-options svg {
+  margin-left: auto;
+}
+.mono-options button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--well));
+  color: var(--accent);
 }
 .popover.connections,
 .popover.add {

@@ -273,7 +273,7 @@ function apply(scene: Scene, remove?: string) {
 // A compatibility action restores only the format. The user may already
 // have changed a fader or a mute after seeing the warning.
 export function previousFormat(node: Track, slot: Track['slots'][number]) {
-  if (slot.type === 'width' && node.channels === 1) return { channels: 2 as const, rate: node.rate }
+  if (slot.type === 'mono' && node.channels === 1) return { channels: 2 as const, rate: node.rate }
   for (let i = past.length - 1; i >= 0; --i) {
     const previous = nodeOf(past[i].scene, node.id)
     if (!previous?.slots.some((p) => p.id === slot.id && p.type === slot.type)) break
@@ -315,9 +315,21 @@ export function edit(change: (scene: Scene) => void, structural = true, key?: st
   apply(scene)
   return true
 }
+const liveControls = new Set(['db', 'mute', 'pan', 'width', 'swap', 'invert', 'bypass', 'channelMode'])
 export function updateNode(id: string, changes: Partial<Track>, key?: string) {
-  const structural = Object.keys(changes).some((k) => !['db', 'mute'].includes(k))
+  const structural = Object.keys(changes).some((k) => !liveControls.has(k))
   return edit((s) => Object.assign(nodeOf(s, id), changes), structural, key)
+}
+export function setEffectParams(id: string, slot: string, changes: Record<string, number>, key?: string) {
+  return edit(
+    (scene) => {
+      const p = nodeOf(scene, id).slots.find((s) => s.id === slot)
+      if (!p?.params) throw Error(tr('内置插件参数无效'))
+      Object.assign(p.params, changes)
+    },
+    false,
+    key && 'fx-' + slot + '-' + key,
+  )
 }
 export function adjust(id: string, db: number, key = id) {
   const value = limitDb(db)
@@ -649,6 +661,7 @@ function receive(msg: HostMessage) {
       }
       const n = msg.id && nodeOf(state.scene, msg.id)
       if (n && msg.action === 'mute') updateNode(n.id, { mute: !n.mute })
+      if (n && n.kind === 'mixer' && msg.action === 'bypass') updateNode(n.id, { bypass: !n.bypass })
       if (n && msg.action === 'adjust') adjust(n.id, n.db + (msg.delta || 0))
       return
     }

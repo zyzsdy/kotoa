@@ -4,6 +4,43 @@
 #include <numeric>
 
 namespace kotoa {
+StereoMatrix StereoMatrix::channels(ChannelMode mode) noexcept {
+    switch (mode) {
+    case ChannelMode::sum:
+        return {.5f, .5f, .5f, .5f};
+    case ChannelMode::left:
+        return {1, 0, 1, 0};
+    case ChannelMode::right:
+        return {0, 1, 0, 1};
+    default:
+        return {};
+    }
+}
+
+StereoMatrix StereoMatrix::mixer(float pan, float width, bool swap, bool invert) noexcept {
+    // Keep mid at unity. Swapping L/R is equivalent to negating side.
+    const float side = (1.f - width / 100.f) * (swap ? -1.f : 1.f);
+    const float same = .5f * (1.f + side), cross = .5f * (1.f - side);
+    const float sign = invert ? -1.f : 1.f;
+    const float l = sign * (1.f - std::max(0.f, pan / 100.f));
+    const float r = sign * (1.f + std::min(0.f, pan / 100.f));
+    return {l * same, l * cross, r * cross, r * same};
+}
+
+void StereoControl::apply(Block& block, int n, StereoMatrix m, int fade) noexcept {
+    ll.set(m.ll, fade);
+    lr.set(m.lr, fade);
+    rl.set(m.rl, fade);
+    rr.set(m.rr, fade);
+    if (!ll.left && !lr.left && !rl.left && !rr.left && m.ll == 1 && m.rr == 1 && m.lr == 0 && m.rl == 0)
+        return;
+    for (int i = 0; i < n; ++i) {
+        const float l = block[0][i], r = block[1][i];
+        block[0][i] = ll.next() * l + lr.next() * r;
+        block[1][i] = rl.next() * l + rr.next() * r;
+    }
+}
+
 Converter::Bank Converter::makeBank(int from, int to) {
     const auto count = to / std::gcd(from, to);
     const double cutoff = .94 * std::min(1., double(to) / from);
@@ -64,75 +101,18 @@ void Converter::add(const Block& in, int n, Block& out, int m, int channels, std
     }
 }
 
-namespace {
-class Stock final : public Effect {
-  public:
-    enum Mode { gate, eq, duck, limiter, width };
-    Stock(Mode m, int rate)
-        : mode(m), attack(1.f - std::exp(-1.f / (.005f * rate))),
-          release(1.f - std::exp(-1.f / (.16f * rate))),
-          hp(std::exp(-2.f * std::numbers::pi_v<float> * 80.f / rate)) {}
-
-    void process(Block& io, int n, std::span<Auxiliary> aux) noexcept override {
-        const Block& key = mode == duck && !aux.empty() && aux[0].connected ? aux[0].buffer : io;
-        for (int i = 0; i < n; ++i) {
-            float& l = io[0][i];
-            float& r = io[1][i];
-            if (mode == eq) {
-                for (int c = 0; c < 2; ++c) {
-                    float& x = io[c][i];
-                    const float y = hp * (out[c] + x - prev[c]);
-                    prev[c] = x;
-                    x = out[c] = y;
-                }
-            } else if (mode == limiter) {
-                const float g = .89125f / std::max({.89125f, std::abs(l), std::abs(r)});
-                l *= g;
-                r *= g;
-            } else if (mode == width) {
-                const float side = (l - r) * .1f;
-                l += side;
-                r -= side;
-            } else {
-                const float peak = std::max(std::abs(key[0][i]), std::abs(key[1][i]));
-                envelope += (peak - envelope) * (peak > envelope ? attack : release);
-                const float control = mode == gate ? (envelope > .005f ? 1.f : 0.f)
-                                                   : std::clamp(.075f / std::max(.075f, envelope), .16f, 1.f);
-                amount += (control - amount) * (control < amount && mode == gate ? release : attack);
-                l *= amount;
-                r *= amount;
-            }
-        }
+static void recordPeak(std::atomic<float>& peak, float value) noexcept {
+    auto old = peak.load(std::memory_order_relaxed);
+    while (old < value && !peak.compare_exchange_weak(old, value, std::memory_order_relaxed)) {
     }
-    float reduction() const noexcept override { return mode == duck ? decibels(amount) : 0.f; }
+}
 
-  private:
-    Mode mode;
-    float attack, release, hp, prev[2]{}, out[2]{}, envelope = 0, amount = 1;
-};
-} // namespace
-
-std::unique_ptr<Effect> builtin(Slot& slot, int rate, int channels) {
-    Stock::Mode mode;
-    if (slot.type == "gate")
-        mode = Stock::gate;
-    else if (slot.type == "eq")
-        mode = Stock::eq;
-    else if (slot.type == "duck")
-        mode = Stock::duck;
-    else if (slot.type == "limit")
-        mode = Stock::limiter;
-    else if (slot.type == "width") {
-        if (channels != 2) {
-            slot.error = "仅支持立体声";
-            return {};
-        }
-        mode = Stock::width;
-    } else {
-        slot.error = "缺失插件";
-        return {};
+void Meter::measureInput(const Block& block, int count) noexcept {
+    for (int c = 0; c < 2; ++c) {
+        float level = 0;
+        for (int i = 0; i < count; ++i) level = std::max(level, std::abs(block[c][i]));
+        recordPeak(inputPeak[c], level);
     }
-    return std::make_unique<Stock>(mode, rate);
 }
 
 void Meter::measure(const Block& block, int count, float gr) noexcept {
@@ -145,9 +125,7 @@ void Meter::measure(const Block& block, int count, float gr) noexcept {
             sum += sample * sample;
         }
         if (max >= 1.f) clip.store(true, std::memory_order_relaxed);
-        auto old = peak[c].load(std::memory_order_relaxed);
-        while (old < max && !peak[c].compare_exchange_weak(old, max, std::memory_order_relaxed)) {
-        }
+        recordPeak(peak[c], max);
         rms[c].store(std::sqrt(sum / count), std::memory_order_relaxed);
     }
     reduction.store(gr, std::memory_order_relaxed);

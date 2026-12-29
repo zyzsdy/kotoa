@@ -6,7 +6,7 @@ const open = (page: Page) => page.locator('.global-trigger').click()
 const close = (page: Page) => page.keyboard.press('Escape')
 const music = '[data-node="music"]'
 const nodeName = music + ' .node-name'
-const fader = music + ' [role=slider]'
+const fader = music + ' .fader[role=slider]'
 
 test('system appearance, language switching and user names survive reload', async ({ page: p }) => {
   await p.emulateMedia({ colorScheme: 'light' })

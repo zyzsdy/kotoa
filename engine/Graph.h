@@ -16,6 +16,9 @@ struct Node {
     float db = 0;
     bool mute = false;
     std::vector<Slot> slots;
+    float pan = 0, width = 0;
+    bool swap = false, invert = false, bypass = false;
+    ChannelMode channelMode = ChannelMode::automatic;
 };
 
 struct Wire {
@@ -60,6 +63,10 @@ using Instantiate = std::function<std::unique_ptr<Effect>(Slot&, int, int)>;
 struct Parameters {
     std::atomic<float> db{0};
     std::atomic<bool> mute{false};
+    std::atomic<float> pan{}, width{};
+    std::atomic<bool> swap{}, invert{}, bypass{};
+    std::atomic<ChannelMode> channelMode{ChannelMode::automatic};
+    void set(const Node&) noexcept;
     Meter meter;
 };
 
@@ -69,7 +76,7 @@ struct Processor {
     std::atomic<bool> bypass{false};
     Ramp wet;
     Block dry;
-    DelayLine alignMain, alignDry;
+    DelayLine alignMain, alignDry, alignDirect;
     float run(Block& block, int n, int rate, int channels) noexcept;
 };
 

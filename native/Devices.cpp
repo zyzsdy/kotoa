@@ -7,6 +7,7 @@
 #include <mmdeviceapi.h>
 #include <functiondiscoverykeys_devpkey.h>
 #include <wrl/client.h>
+#include <cstring>
 
 namespace kotoa {
 using Microsoft::WRL::ComPtr;
@@ -35,6 +36,15 @@ Text property(IPropertyStore* store, const PROPERTYKEY& key) {
     PropVariantClear(&value);
     return text;
 }
+DeviceFormat deviceFormat(IPropertyStore* store) {
+    // Enumeration can inspect the endpoint without activating an audio client.
+    PROPVARIANT value{};
+    DeviceFormat format;
+    if (SUCCEEDED(store->GetValue(PKEY_AudioEngine_DeviceFormat, &value)) && value.vt == VT_BLOB)
+        format = DeviceFormat::fromBlob(value.blob.pBlobData, value.blob.cbSize);
+    PropVariantClear(&value);
+    return format;
+}
 EndpointRole endpointRole(IPropertyStore* store, Kind kind, const Text& name) {
     return classifyEndpoint(kind, property(store, PKEY_AudioEndpoint_Association),
                             property(store, PKEY_DeviceInterface_FriendlyName),
@@ -47,6 +57,14 @@ struct ComThread {
     }
 };
 } // namespace
+
+DeviceFormat DeviceFormat::fromBlob(const void* data, std::size_t bytes) noexcept {
+    WAVEFORMATEX format{};
+    if (!data || bytes < sizeof(format)) return {};
+    std::memcpy(&format, data, sizeof(format));
+    if (sizeof(format) + format.cbSize > bytes || !format.nChannels || !format.nSamplesPerSec) return {};
+    return {format.nSamplesPerSec, format.nChannels};
+}
 
 EndpointRole classifyEndpoint(Kind kind, const Text& association, const Text& adapter,
                               const Text& description, const Text& name) {
@@ -101,7 +119,7 @@ std::vector<HardwareInfo> Devices::enumerate() {
                 Text name(value.pwszVal);
                 if (!name.containsIgnoreCase("Kotoa Play ") && !name.containsIgnoreCase("Kotoa Mic "))
                     result.push_back({id, kind, name, endpointRole(properties.Get(), kind, name), 0, 0, false,
-                                      id == defaultId});
+                                      id == defaultId, deviceFormat(properties.Get())});
             }
             PropVariantClear(&value);
         }
@@ -167,6 +185,7 @@ void Port::shutdown() {
     }
     running = opening = false;
     ready = false;
+    mixFormat = DeviceFormat{};
 }
 void Port::resume(HardwareInfo target) {
     if (ready || opening) return;
@@ -215,7 +234,7 @@ void Port::wasapi(std::stop_token stop, const HardwareInfo& target) {
     Handle process(target.pid
                        ? OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, target.pid)
                        : nullptr);
-    WORD channels = 2;
+    DeviceFormat actual{clockRate, 2}; // Process loopback always requests stereo.
     unsigned period = clockRate / 100; // fallback for process loopback
     DWORD flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM |
                   AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
@@ -249,13 +268,16 @@ void Port::wasapi(std::stop_token stop, const HardwareInfo& target) {
                                  reinterpret_cast<void**>(client.GetAddressOf())));
         WAVEFORMATEX* mix = nullptr;
         checked(client->GetMixFormat(&mix));
-        channels = mix->nChannels == 1 ? 1 : 2;
+        actual = {mix->nSamplesPerSec, mix->nChannels};
         CoTaskMemFree(mix);
+        if (!actual.known()) throw HRESULT(AUDCLNT_E_UNSUPPORTED_FORMAT);
+        mixFormat = actual;
         REFERENCE_TIME duration{};
         if (SUCCEEDED(client->GetDevicePeriod(&duration, nullptr)) && duration > 0 && duration <= 1000000)
             period = unsigned((duration * clockRate + 9999999) / 10000000);
         flags |= AUDCLNT_STREAMFLAGS_NOPERSIST;
     }
+    const WORD channels = WORD(actual.clientChannels());
     WAVEFORMATEX format{WAVE_FORMAT_IEEE_FLOAT, channels, clockRate, DWORD(clockRate * channels * 4),
                         WORD(channels * 4),     32,       0};
     Handle event(CreateEventW(nullptr, FALSE, FALSE, nullptr));
@@ -320,7 +342,7 @@ void Port::wasapi(std::stop_token stop, const HardwareInfo& target) {
                         const auto k = (i + j) * channels;
                         frames[j] = (!data || status & AUDCLNT_BUFFERFLAGS_SILENT)
                                         ? Pair{}
-                                        : Pair{data[k], data[k + channels - 1]};
+                                        : actual.readClientFrame(data + k);
                     }
                     fifo.push(frames, count);
                 }
@@ -342,15 +364,8 @@ void Port::wasapi(std::stop_token stop, const HardwareInfo& target) {
                 for (UINT32 i = 0; i < count; i += block) {
                     const auto len = std::min(block, count - i);
                     fifo.take(frames, len);
-                    for (unsigned j = 0; j < len; ++j) {
-                        const auto [l, r] = frames[j];
-                        if (channels == 1)
-                            samples[i + j] = .5f * (l + r);
-                        else {
-                            samples[2 * (i + j)] = l;
-                            samples[2 * (i + j) + 1] = r;
-                        }
-                    }
+                    for (unsigned j = 0; j < len; ++j)
+                        actual.writeClientFrame(samples + (i + j) * channels, frames[j]);
                 }
             checked(writer->ReleaseBuffer(count, mute ? AUDCLNT_BUFFERFLAGS_SILENT : 0));
         }
@@ -585,6 +600,20 @@ Value Devices::status() const {
                                                                  : "online"},
                             {"active", p && p->running && ready}});
         if (online && info.usableDefault(backend)) put(item, "systemDefault", true);
+        if (online && (info.id.starts_with("capture:") || info.id.starts_with("render:"))) {
+            const auto mix = ready && p->running ? p->mixFormat.load() : DeviceFormat{};
+            // The device property describes the shared-mode endpoint. The
+            // client stream may be separately converted to 48 kHz by WASAPI.
+            const auto format = info.format.known() ? info.format : mix;
+            if (format.known()) {
+                put(item, "sampleRate", int(format.rate));
+                put(item, "channels", int(format.channels));
+            }
+            if (mix.known()) {
+                put(item, "streamRate", clockRate);
+                put(item, "streamChannels", int(mix.clientChannels()));
+            }
+        }
         if (info.pid) {
             put(item, "pid", int(info.pid));
             put(item, "playing", info.playing);

@@ -14,6 +14,50 @@ const juce::Array<Value>& items(const Value& value, int max) {
 bool numeric(const Value& value) {
     return value.isInt() || value.isInt64() || value.isDouble();
 }
+void readControls(const Value& node, Node& n) {
+    // Scenes predating the mixer controls omit the whole group.
+    if (node.hasProperty("pan") || node.hasProperty("width") || node.hasProperty("swap") ||
+        node.hasProperty("invert") || node.hasProperty("bypass")) {
+        if (!numeric(node["pan"]) || !numeric(node["width"]) || !node["swap"].isBool() ||
+            !node["invert"].isBool() || !node["bypass"].isBool() || std::abs(double(node["pan"])) > 100 ||
+            std::abs(double(node["width"])) > 100)
+            throw GraphError("混音器声相或直通参数无效", {n.id});
+        n.pan = float(node["pan"]);
+        n.width = float(node["width"]);
+        n.swap = bool(node["swap"]);
+        n.invert = bool(node["invert"]);
+        n.bypass = bool(node["bypass"]);
+    }
+    if (node.hasProperty("channelMode")) {
+        const auto& mode = node["channelMode"];
+        if (!mode.isString()) throw GraphError("设备声道模式无效", {n.id});
+        if (mode == "auto") return;
+        if (!n.device.starts_with("capture:") && !n.device.starts_with("render:") &&
+            n.device != "unbound:input" && n.device != "unbound:output")
+            throw GraphError("设备声道模式无效", {n.id});
+        if (mode == "sum")
+            n.channelMode = ChannelMode::sum;
+        else if (mode == "left")
+            n.channelMode = ChannelMode::left;
+        else if (mode == "right")
+            n.channelMode = ChannelMode::right;
+        else
+            throw GraphError("设备声道模式无效", {n.id});
+    }
+}
+void readParams(const Value& data, Slot& slot, const Id& owner) {
+    const auto rules = paramRules(slot.type);
+    const auto* values = data.getDynamicObject();
+    if (rules.empty() || !values || values->getProperties().size() != int(rules.size()))
+        throw GraphError("内置插件参数无效", {owner});
+    for (const auto& rule : rules) {
+        const auto& value = data[rule.name];
+        if (!numeric(value) || !(float(value) >= rule.min && float(value) <= rule.max) ||
+            (slot.type == "mono" && std::trunc(double(value)) != double(value)))
+            throw GraphError("内置插件参数无效", {owner});
+        slot.params.*rule.field = float(value);
+    }
+}
 } // namespace
 Graph parseScene(const Value& scene) {
     Graph graph;
@@ -35,8 +79,11 @@ Graph parseScene(const Value& scene) {
         if (!numeric(node["db"]) || !node["mute"].isBool()) throw GraphError("增益或静音参数无效");
         n.db = float(node["db"]);
         n.mute = bool(node["mute"]);
+        readControls(node, n);
         for (const auto& fx : items(node["slots"], 64)) {
+            if (!fx["bypass"].isBool()) throw GraphError("插件或辅助总线无效", {n.id});
             Slot slot{str(fx["id"]), str(fx["type"]), bool(fx["bypass"])};
+            if (fx.hasProperty("params")) readParams(fx["params"], slot, n.id);
             for (const auto& b : items(fx["buses"], 16))
                 slot.buses.push_back({int(b["index"]), int(b["channels"])});
             if (slot.type == "duck") {
@@ -296,6 +343,8 @@ void Session::meters() {
             values.append(m.clip.load());
             values.append(m.reduction.load());
             for (auto& rms : m.rms) values.append(decibels(rms.load()));
+            if (n.device.starts_with("capture:"))
+                for (auto& peak : m.inputPeak) values.append(decibels(peak.exchange(0.f)));
             levels.append(values);
         }
     post(object({{"type", "meters"},

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { tr } from './i18n.ts'
+import { channelModes, defaultParams, validParams, type BuiltinParams, type ChannelMode } from './builtins.ts'
 export type Kind = 'source' | 'mixer' | 'destination'
 export type Backend = 'cable' | 'banana' | 'native'
 export const backendNames: Record<Backend, string> = {
@@ -24,7 +25,8 @@ export type Effect = {
   layouts?: Channels[]
   buses: Aux[]
 }
-export type Slot = Effect & { id: string; bypass: boolean }
+export type Slot = Effect & { id: string; bypass: boolean; params?: BuiltinParams }
+export const mixerDefaults = { pan: 0, width: 0, swap: false, invert: false, bypass: false }
 export type Track = Point & {
   id: string
   kind: Kind
@@ -37,13 +39,14 @@ export type Track = Point & {
   channels: Channels
   db: number
   mute: boolean
+  channelMode: ChannelMode
   pinned: boolean
   compact: boolean
   collapsed: boolean
   slots: Slot[]
   // The return feed to check for this destination. Empty disables echo warnings.
   returnDevice?: string
-}
+} & typeof mixerDefaults
 export type Wire = {
   id: string
   from: string
@@ -75,6 +78,10 @@ export type Device = {
   pid?: number
   playing?: boolean
   systemDefault?: boolean
+  sampleRate?: number
+  channels?: number
+  streamRate?: number
+  streamChannels?: Channels
   listening?: boolean
   underruns?: number
   overruns?: number
@@ -85,8 +92,8 @@ export type Faults = Record<string, string>
 export const colors = ['#38BDF8', '#A78BFA', '#34D399', '#FB7185', '#FBBF24']
 export const uid = () => crypto.randomUUID()
 export const stock: Effect[] = [
-  { type: 'gate', name: '人声噪声门', category: '降噪 · 噪声门', vendor: 'Kotoa', buses: [] },
-  { type: 'eq', name: '人声 EQ', category: 'EQ · 80 Hz 高通', vendor: 'Kotoa', buses: [] },
+  { type: 'gate', name: '噪声门限', category: '降噪 · 噪声门', vendor: 'Kotoa', buses: [] },
+  { type: 'eq', name: 'EQ', category: '均衡器 · 高通与三段均衡', vendor: 'Kotoa', buses: [] },
   {
     type: 'duck',
     name: '侧链压缩器',
@@ -94,8 +101,15 @@ export const stock: Effect[] = [
     vendor: 'Kotoa',
     buses: [{ index: 1, name: 'Aux In 1', channels: 2 }],
   },
-  { type: 'limit', name: '母带限幅器', category: '限幅 · −1 dBFS', vendor: 'Kotoa', buses: [] },
-  { type: 'width', name: '立体声扩展', category: '声像 · 仅立体声', vendor: 'Kotoa', buses: [] },
+  { type: 'limit', name: '母带限幅器', category: '动态 · 峰值限幅', vendor: 'Kotoa', buses: [] },
+  {
+    type: 'mono',
+    name: '单声道合并',
+    category: 'Mono Sum · 合并或提取左右声道',
+    vendor: 'Kotoa',
+    buses: [],
+    layouts: [2],
+  },
 ]
 export function virtualDevices(backend: Backend): Device[] {
   const make = (id: string, name: string): Device => ({
@@ -123,20 +137,26 @@ export function virtualDevices(backend: Backend): Device[] {
 export const isVirtual = (device: string) => /^(play|mic):[1-4]$/.test(device)
 export const isProcess = (id: string) => id.startsWith('process:') || id.startsWith('unbound:process:')
 export const isObs = (id: string) => /^obs:[1-4]$/.test(id)
+export const isPhysical = (id: string) => /^(capture:|render:|unbound:(input|output)$)/.test(id)
 export function rebind(scene: Scene, nodeId: string, d: Device) {
   const node = nodeOf(scene, nodeId)
   if (node.kind !== d.kind) throw Error(tr('设备方向不匹配'))
   if (node.kind === 'source' && refs(scene, node).length === 1)
     for (const t of scene.nodes) if (t.returnDevice === node.device) t.returnDevice = d.id
+  if (node.device !== d.id) node.channelMode = 'auto'
   node.device = d.id
   node.deviceName = d.name
 }
-export const slotFor = (effect: Effect, id: string = uid()): Slot => ({
-  ...effect,
-  buses: effect.buses.map((b) => ({ ...b })),
-  id,
-  bypass: false,
-})
+export function slotFor(effect: Effect, id: string = uid()): Slot {
+  const params = defaultParams(effect.type)
+  return {
+    ...effect,
+    buses: effect.buses.map((b) => ({ ...b })),
+    id,
+    bypass: false,
+    ...(params && { params }),
+  }
+}
 export const rateText = (r: Rate) => r / 1000 + 'k'
 export const layoutText = (c: Channels) => (c === 1 ? tr('单声道') : tr('立体声'))
 export const dbText = (db: number) =>
@@ -161,11 +181,11 @@ export const getTaps = (node: Track): { tap: Tap; label: string; hint: string }[
     label: i + 1 + '. ' + tr('{0} 之后', nameOf(p)),
     hint: tr('跟随此插件实例，不受主推子与静音影响'),
   })),
-  { tap: 'pre', label: tr('推子前'), hint: tr('经过全部插件，不受主推子与静音影响') },
+  { tap: 'pre', label: tr('推子前'), hint: tr('经过插件和声相控制，不受主推子与静音影响') },
   { tap: 'post', label: tr('推子后'), hint: tr('跟随主推子音量与静音状态') },
 ]
 export function tapName(node: Track, tap: Tap) {
-  if (tap === 'raw' && node.slots[0]?.type === 'duck') return tr('压缩前')
+  if (tap === 'raw' && !node.bypass && node.slots[0]?.type === 'duck') return tr('压缩前')
   if (tap.startsWith('after:'))
     return tr('插件 {0} 后', node.slots.findIndex((p) => 'after:' + p.id === tap) + 1)
   return getTaps(node).find((t) => t.tap === tap)?.label ?? ''
@@ -175,7 +195,7 @@ export const conversion = (a: Track, b: Track) => a.rate / 1000 + '→' + rateTe
 export const srcDelay = (r: Rate) => (34000 / r).toFixed(2)
 export const canSend = (a: Track, b: Track) => a.kind !== 'destination' && b.kind !== 'source'
 export const localFault = (p: Slot, n: Track) =>
-  p.type === 'width' && n.channels === 1 ? tr('仅支持立体声') : ''
+  p.type === 'mono' && n.channels === 1 ? tr('仅支持立体声') : ''
 export function deviceLabel(n: Track, d?: Device) {
   if (isProcess(n.device)) return tr('进程捕获 · ') + (d?.name || n.deviceName || tr('待选择应用'))
   if (isObs(n.device)) return tr('OBS 音频源 · OBS ') + n.device.slice(-1)
@@ -197,6 +217,8 @@ export function newNode(kind: Kind, name: string, props: Partial<Track> = {}): T
     db: 0,
     device: '',
     mute: false,
+    ...mixerDefaults,
+    channelMode: 'auto',
     pinned: kind === 'mixer',
     compact: false,
     collapsed: false,
@@ -219,7 +241,7 @@ export function template(call = true): Scene {
     y: number,
     settings: Partial<Track> = {},
   ) => scene.nodes.push(newNode(kind, name, { id, preset: true, color: colors[color], x, y, ...settings }))
-  add('usb', 'source', '麦克风', 0, 96, 38, { device: 'unbound:input', channels: 1 })
+  add('usb', 'source', '麦克风', 0, 96, 38, { device: 'unbound:input' })
   add('player', 'source', call ? '音乐播放器' : '游戏声音', 1, 416, 38, { device: 'unbound:process:1' })
   if (call) add('return', 'source', '腾讯会议声音', 2, 736, 38, { device: 'unbound:process:2' })
   add('voice', 'mixer', '人声', 0, 96, 176, {
@@ -311,11 +333,20 @@ export function checkScene(scene: Scene) {
       !Number.isFinite(n.db) ||
       n.db < -60 ||
       n.db > 12 ||
+      !Number.isFinite(n.pan) ||
+      Math.abs(n.pan) > 100 ||
+      !Number.isFinite(n.width) ||
+      Math.abs(n.width) > 100 ||
+      !channelModes.includes(n.channelMode) ||
+      (n.channelMode !== 'auto' && (n.kind === 'mixer' || !isPhysical(n.device))) ||
+      (n.kind !== 'mixer' && (n.pan || n.width || n.swap || n.invert || n.bypass)) ||
       ![44100, 48000].includes(n.rate) ||
       ![1, 2].includes(n.channels) ||
       !Array.isArray(n.slots) ||
       n.slots.length > 64 ||
-      [n.mute, n.pinned, n.compact, n.collapsed].some((v) => typeof v !== 'boolean') ||
+      [n.mute, n.pinned, n.compact, n.collapsed, n.swap, n.invert, n.bypass].some(
+        (v) => typeof v !== 'boolean',
+      ) ||
       typeof n.device !== 'string' ||
       n.device.length > 2048 ||
       (n.deviceName !== undefined && typeof n.deviceName !== 'string') ||
@@ -334,6 +365,7 @@ export function checkScene(scene: Scene) {
         !p.type?.trim() ||
         !p.name?.trim() ||
         typeof p.bypass !== 'boolean' ||
+        !validParams(p.type, p.params) ||
         (p.format !== undefined && p.format !== 'VST2' && p.format !== 'VST3') ||
         (p.layouts !== undefined &&
           (!Array.isArray(p.layouts) ||
@@ -400,7 +432,8 @@ export function trace(scene: Scene, target: string, faults: Faults = {}, unavail
     heard = new Map<string, Track>()
   const visited = new Set<string>()
   const walk = (n: Track, tap: Tap, control: boolean, audible: boolean) => {
-    const pass = audible && !unavailable.has(n.device) && (tap !== 'post' || (!n.mute && n.db > -60))
+    const pass =
+      audible && !unavailable.has(n.device) && (tap !== 'post' || (!n.mute && (n.bypass || n.db > -60)))
     const key = JSON.stringify([n.id, tap, control, pass])
     if (visited.has(key)) return
     visited.add(key)
@@ -411,7 +444,7 @@ export function trace(scene: Scene, target: string, faults: Faults = {}, unavail
       if (pass) heard.set(n.device, n)
     }
     const upto =
-      tap === 'raw'
+      tap === 'raw' || n.bypass
         ? 0
         : tap.startsWith('after:')
           ? n.slots.findIndex((p) => 'after:' + p.id === tap) + 1
@@ -425,7 +458,8 @@ export function trace(scene: Scene, target: string, faults: Faults = {}, unavail
       )
         continue
       const upstream = nodeOf(scene, w.from)
-      if (w.plugin && w.tap === 'post' && (upstream.mute || upstream.db <= -60)) continue
+      if (w.plugin && w.tap === 'post' && (upstream.mute || (!upstream.bypass && upstream.db <= -60)))
+        continue
       wires.add(w.id)
       walk(upstream, w.tap, control || !!w.plugin, pass)
     }

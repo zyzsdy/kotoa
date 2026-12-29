@@ -22,6 +22,7 @@ import {
 } from 'lucide-react'
 import { native, send } from './bridge'
 import { effectChoices, type FormatFilter } from './effects'
+import { EffectSettings } from './EffectSettings'
 import { NodeIcon, openEffect, rename, Resume, tint } from './Controls'
 import { WireOptions } from './Inspector'
 import {
@@ -235,7 +236,7 @@ function Context({ n, id }: { n: Track; id?: string }) {
         <h4>{nameOf(p)}</h4>
         <button className="menu-row" onClick={(e) => openEffect(n, p.id, e.currentTarget)}>
           <SlidersHorizontal />
-          {isNative(p) ? tr('打开插件窗口') : tr('效果器详情')}
+          {isNative(p) ? tr('打开插件窗口') : tr('调整参数')}
         </button>
         <button
           className="menu-row"
@@ -403,32 +404,6 @@ function SearchEffects({ node, replace }: { node: string; replace?: string }) {
     </>
   )
 }
-function Settings({ node: n, id }: { node: Track; id: string }) {
-  const p = n.slots.find((f) => f.id === id)!
-  return (
-    <>
-      <h3>{nameOf(p)}</h3>
-      <p>
-        {p.vendor} · {isNative(p) ? [p.category, formatOf(p)].filter(Boolean).join(' · ') : tr(p.category)}
-      </p>
-      <p>
-        {(
-          {
-            eq: tr('80 Hz 一阶高通，衰减人声低频振动。'),
-            gate: tr('低于约 −46 dBFS 时平滑关闭噪声门。'),
-            duck: tr('将人声接到左侧辅助输入后，讲话时自动降低音乐音量。未接线时检测主路。'),
-            limit: tr('以 −1 dBFS 为峰值上限，左右声道联动。'),
-            width: tr('将立体声的侧向分量增加 20%。'),
-          } as Record<string, string>
-        )[p.type] || tr('请在 Windows 客户端中打开此插件。')}
-      </p>
-      <button className="full" onClick={() => bypass(n.id, p.id)}>
-        <Power size={14} />
-        {p.bypass ? tr('启用') : tr('旁通')}
-      </button>
-    </>
-  )
-}
 function Health() {
   const s = useStudio()
   const h = useHealth()
@@ -548,7 +523,12 @@ export function Menus() {
   }, [m])
   useEffect(() => {
     const outside = (e: Event) => {
-      if (!el.current?.contains(e.target as Element) && read().menu) patch({ menu: undefined })
+      if (el.current?.contains(e.target as Element) || !read().menu) return
+      // Dismissing on pointerdown unmounts the number field before its
+      // normal blur. Commit that edit before opening another panel.
+      const focused = document.activeElement
+      if (focused instanceof HTMLInputElement && el.current?.contains(focused)) focused.blur()
+      patch({ menu: undefined })
     }
     document.addEventListener('pointerdown', outside, true)
     return () => document.removeEventListener('pointerdown', outside, true)
@@ -568,8 +548,11 @@ export function Menus() {
         return <SearchEffects node={m.node} replace={m.replace} />
       case 'context':
         return <Context n={nodeOf(s.scene, m.node)} id={m.slot} />
-      case 'settings':
-        return <Settings node={nodeOf(s.scene, m.node)} id={m.slot} />
+      case 'settings': {
+        const node = nodeOf(s.scene, m.node)
+        const slot = node?.slots.find((p) => p.id === m.slot)
+        return slot && <EffectSettings key={slot.id} node={node} slot={slot} />
+      }
       case 'wire': {
         const w = s.scene.wires.find((t) => t.id === m.id)
         return (

@@ -5,6 +5,7 @@ import { send, subscribeMeters } from './bridge'
 import { nameOf, dbText, localFault, outgoing, trace, type Track } from './model'
 import { Fader, Gain, guardState, Meter, Mute, Name, Resume, tint } from './Controls'
 import { bypass, patch, toggleTrace, useStudio } from './studio'
+import { MixerSwitch } from './Stereo'
 
 function LiveCard({ n, destinations }: { n: Track; destinations: string[] }) {
   const s = useStudio()
@@ -23,23 +24,31 @@ function LiveCard({ n, destinations }: { n: Track; destinations: string[] }) {
   const failed = n.slots.filter((p) => s.faults[p.id] || localFault(p, n))
   const enabled = n.slots.filter((p) => !p.bypass && !failed.includes(p))
   const sidechain = s.scene.wires.some((w) => w.plugin && w.to === n.id)
-  const duck = gr <= -1 && sidechain
+  const duck = !n.bypass && gr <= -1 && sidechain
   const label = destinations.join(' · ')
-  const status = failed.length
-    ? failed.length + tr(' 个异常槽位已旁通')
-    : duck
-      ? tr('侧链压低中 (') + gr + ' dB)'
-      : !n.slots.length
-        ? tr('无插件 · 直通')
-        : !enabled.length
-          ? tr('插件已旁通')
-          : enabled.length === 1
-            ? nameOf(enabled[0])
-            : enabled.length + tr(' 个插件生效')
+  const status = n.bypass
+    ? tr('混音器直通')
+    : failed.length
+      ? failed.length + tr(' 个异常槽位已旁通')
+      : duck
+        ? tr('侧链压低中 (') + gr + ' dB)'
+        : !n.slots.length
+          ? tr('无效果器')
+          : !enabled.length
+            ? tr('插件已旁通')
+            : enabled.length === 1
+              ? nameOf(enabled[0])
+              : enabled.length + tr(' 个插件生效')
   return (
-    <div style={tint(n.color)} className={'live-card ' + (n.mute ? 'muted' : '')}>
+    <div
+      style={tint(n.color)}
+      className={'live-card ' + (n.mute ? 'muted ' : '') + (n.bypass ? 'direct' : '')}
+    >
       <span className="stripe" />
-      <Name node={n} />
+      <div className="live-name">
+        <MixerSwitch node={n} />
+        <Name node={n} />
+      </div>
       <div className="goes" title={label}>
         <ArrowRight size={12} />
         <span>
@@ -54,10 +63,10 @@ function LiveCard({ n, destinations }: { n: Track; destinations: string[] }) {
       <button
         className={'chain-status ' + (duck ? 'duck' : '')}
         title={tr('旁通或启用整条插件链')}
-        disabled={!n.slots.length}
+        disabled={!n.slots.length || n.bypass}
         onClick={() => bypass(n.id)}
       >
-        <i className={'led ' + (!enabled.length ? 'off' : '')} />
+        <i className={'led ' + (!enabled.length || n.bypass ? 'off' : '')} />
         {status}
       </button>
       <div className="live-fader">
@@ -161,7 +170,12 @@ export function MiniBar() {
             key={n.id}
             className={'mini-track ' + (n.mute ? 'muted' : '')}
             style={tint(n.color)}
-            title={nameOf(n) + ' · ' + dbText(n.db) + tr(' · 滚轮调节 · Shift 0.2 dB · Ctrl 0.05 dB')}
+            title={
+              nameOf(n) +
+              ' · ' +
+              (n.bypass ? tr('混音器直通') : dbText(n.db)) +
+              tr(' · 滚轮调节 · Shift 0.2 dB · Ctrl 0.05 dB')
+            }
             onWheel={(e) =>
               send('miniAction', {
                 action: 'adjust',
@@ -170,7 +184,10 @@ export function MiniBar() {
               })
             }
           >
-            <b>{nameOf(n)}</b>
+            <div className="mini-name">
+              <MixerSwitch node={n} />
+              <b>{nameOf(n)}</b>
+            </div>
             <Meter node={n} horizontal />
             <button
               className={'mute ' + (n.mute ? 'active' : '')}

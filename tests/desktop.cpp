@@ -23,10 +23,70 @@ Value simpleScene() {
          "nodes":[
             {"id":"source","kind":"source","channels":2,"rate":48000,"device":"play:1","slots":[],"db":0,"mute":false},
             {"id":"fx","kind":"mixer","channels":2,"rate":44100,"device":"","pinned":true,"slots":[
-              {"id":"wide","type":"width","buses":[],"bypass":false}],"db":0,"mute":false},
+              {"id":"fold","type":"mono","buses":[],"bypass":false}],"db":0,"mute":false},
             {"id":"out","kind":"destination","channels":2,"rate":48000,"device":"mic:3","slots":[],"db":0,"mute":false}],
          "wires":[{"id":"a","from":"source","to":"fx","tap":"post"},{"id":"b","from":"fx","to":"out","tap":"post"}]}
     )json"));
+}
+void runMixerEdits() {
+    Value ack, reject;
+    Session session(
+        File::getSpecialLocation(File::currentExecutableFile).getParentDirectory().getChildFile("testdata"),
+        [&](const Value& msg) {
+            if (msg["type"] == "reject") reject = msg;
+            if (msg["type"] == "ack") ack = msg;
+        },
+        true, false);
+    auto scene = simpleScene();
+    auto& input = scene["nodes"].getArray()->getReference(0);
+    put(input, "device", "capture:offline-test");
+    put(input, "channelMode", "left");
+    auto& n = scene["nodes"].getArray()->getReference(1);
+    put(n, "pan", -74);
+    put(n, "width", 50);
+    put(n, "invert", true);
+    put(n, "swap", true);
+    put(n, "bypass", false);
+    auto& fx = n["slots"].getArray()->getReference(0);
+    put(fx, "params", object({{"mode", 1}}));
+    const auto graph = parseScene(scene);
+    const auto& mixer = graph.nodes.at(1);
+    CHECK(graph.nodes.at(0).channelMode == ChannelMode::left);
+    CHECK(mixer.pan == -74 && mixer.width == 50 && mixer.invert && mixer.swap && !mixer.bypass);
+    CHECK(mixer.slots.at(0).params.mode == 1.f);
+    auto sync = [&](int tx) {
+        session.command(object({{"type", "sync"}, {"tx", tx}, {"scene", scene.clone()}}));
+    };
+    sync(1);
+    CHECK(int(ack["tx"]) == 1 && ack["faults"]["fold"].isVoid());
+    put(fx, "params", object({{"mode", 2}}));
+    put(n, "bypass", true);
+    put(input, "channelMode", "right");
+    sync(2);
+    CHECK(int(ack["tx"]) == 2 && reject.isVoid());
+    put(fx, "params", object({{"mode", 2.1}}));
+    sync(3);
+    CHECK(int(reject["tx"]) == 3 && reject["path"][0] == "fx");
+    put(fx, "params", object({{"mode", 1}, {"other", 2}}));
+    sync(4);
+    CHECK(int(reject["tx"]) == 4);
+    put(fx, "params", object({{"mode", 0}}));
+    put(n, "pan", -101);
+    sync(5);
+    CHECK(int(reject["tx"]) == 5);
+    put(n, "pan", 0);
+    put(input, "channelMode", "missing");
+    sync(6);
+    CHECK(int(reject["tx"]) == 6 && reject["path"][0] == "source");
+    put(input, "channelMode", "auto");
+    put(n, "invert", "false");
+    sync(7);
+    CHECK(int(reject["tx"]) == 7);
+    put(n, "invert", false);
+    put(fx, "type", "gate");
+    put(fx, "params", object({{"threshold", -70}, {"attack", .1}, {"hold", 0}, {"release", 5}}));
+    sync(8);
+    CHECK(int(ack["tx"]) == 8);
 }
 void runSession() {
     Value ack, reject, devices, meters, err, safety, mini;
@@ -64,11 +124,27 @@ void runSession() {
     session.command(object({{"type", "ready"}}));
     CHECK(devices["devices"].size() >= 5 && devices["live"].isVoid());
     int count = 0;
-    for (const auto& d : *devices["devices"].getArray())
+    int endpoints = 0, formats = 0;
+    for (const auto& d : *devices["devices"].getArray()) {
+        // Discovery can read Windows properties but must not open streams.
+        CHECK(!bool(d["active"]) && d["streamRate"].isVoid() && d["streamChannels"].isVoid());
+        const auto id = str(d["id"]);
+        if (id.starts_with("capture:") || id.starts_with("render:")) {
+            ++endpoints;
+            CHECK(d["sampleRate"].isVoid() == d["channels"].isVoid());
+            if (!d["sampleRate"].isVoid()) {
+                CHECK(int(d["sampleRate"]) > 0 && int(d["channels"]) > 0);
+                ++formats;
+            }
+        } else {
+            CHECK(d["sampleRate"].isVoid() && d["channels"].isVoid());
+        }
         if (str(d["id"]).starts_with("mic:")) {
             CHECK(d["kind"] == "destination");
             ++count;
         }
+    }
+    std::cout << formats << "/" << endpoints << " shared endpoint formats available without opening audio\n";
     CHECK(count == 1);
 
     auto scene = simpleScene();
@@ -107,14 +183,14 @@ void runSession() {
     scene = simpleScene();
     put(scene["nodes"].getArray()->getReference(1), "channels", 1);
     sync(4);
-    CHECK(ack["faults"]["wide"].toString().contains(Text::fromUTF8("立体声")));
+    CHECK(ack["faults"]["fold"].toString().contains(Text::fromUTF8("立体声")));
     next();
     CHECK(level("out") == -120. && level("source") == -120.);
     scene = simpleScene();
     auto& fx = scene["nodes"].getArray()->getReference(1);
     put(fx["slots"].getArray()->getReference(0), "type", "vst:deliberately-absent");
     sync(5);
-    CHECK(ack["faults"]["wide"].toString().contains(Text::fromUTF8("缺失")));
+    CHECK(ack["faults"]["fold"].toString().contains(Text::fromUTF8("缺失")));
     next();
     CHECK(level("out") == -120. && level("source") == -120.);
     CHECK(err["error"].toString().isNotEmpty());
@@ -218,10 +294,10 @@ void runRecovery() {
     put(slot, "type", "vst:placeholder");
     slot["buses"].getArray()->add(object({{"index", 1}, {"channels", 2}}));
     scene["wires"].getArray()->add(object(
-        {{"id", "ctrl"}, {"from", "source"}, {"to", "fx"}, {"tap", "post"}, {"plugin", "wide"}, {"bus", 1}}));
+        {{"id", "ctrl"}, {"from", "source"}, {"to", "fx"}, {"tap", "post"}, {"plugin", "fold"}, {"bus", 1}}));
     session.command(object({{"type", "sync"}, {"scene", scene}, {"tx", 17}}));
     CHECK(int(ack["tx"]) == 17);
-    CHECK(ack["faults"]["wide"].toString().contains(Text::fromUTF8("安全模式")));
+    CHECK(ack["faults"]["fold"].toString().contains(Text::fromUTF8("安全模式")));
     CHECK(double(ack["latency"]["out"]) > 1.4);
 }
 void runStartup() {
@@ -376,6 +452,7 @@ int main(int argc, char** argv) {
     runUpdates();
     runStartup();
     runSettings();
+    runMixerEdits();
     runSceneLifetime();
     runSession();
     runRecovery();

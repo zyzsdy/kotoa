@@ -1,10 +1,20 @@
-import { incoming, nodeOf, outgoing, type Point, type Scene, type Tap, type Track, type Wire } from './model'
+import {
+  incoming,
+  isPhysical,
+  nodeOf,
+  outgoing,
+  type Point,
+  type Scene,
+  type Tap,
+  type Track,
+  type Wire,
+} from './model'
 
 export const GRID = 16
 export const snap = (x: number) => Math.round(x / GRID) * GRID
 export const size = (n: Track) => {
-  if (n.kind === 'source') return { w: 224, h: 84 }
-  if (n.kind === 'destination') return { w: 260, h: 100 }
+  if (n.kind === 'source') return { w: 224, h: isPhysical(n.device) ? 110 : 84 }
+  if (n.kind === 'destination') return { w: 260, h: isPhysical(n.device) ? 126 : 100 }
   if (n.compact) return { w: 276, h: n.collapsed ? 116 : 146 + 28 * Math.max(0, n.slots.length - 1) }
   return { w: 224, h: n.collapsed ? 218 : 302 + 28 * Math.max(0, n.slots.length - 2) }
 }

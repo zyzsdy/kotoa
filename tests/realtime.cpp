@@ -97,7 +97,7 @@ int main() {
     Graph graph{
         {{"in", Kind::source, 48000, 2, "input"},
          {"a", Kind::mixer, 48000, 1, "", 0, false, {{"gate", "gate"}, {"eq", "eq"}}},
-         {"b", Kind::mixer, 44100, 2, "", 0, false, {{"duck", "duck", false, {{1, 2}}}, {"width", "width"}}},
+         {"b", Kind::mixer, 44100, 2, "", 0, false, {{"duck", "duck", false, {{1, 2}}}, {"fold", "mono"}}},
          {"sum", Kind::mixer, 48000, 2, "", 0, false, {{"limit", "limit"}}},
          {"out", Kind::destination, 48000, 2, "output"}},
         {{"a", "in", "a"},
@@ -117,6 +117,21 @@ int main() {
         }
         plan->params("a").mute = (i % 100) < 9;
         plan->params("b").db = -float(i % 20);
+        plan->params("b").pan = float(i % 201) - 100.f;
+        plan->params("b").width = float((3 * i) % 201) - 100.f;
+        plan->params("b").swap = (i % 32) < 16;
+        plan->params("b").invert = (i % 23) < 7;
+        plan->params("b").bypass = (i % 162) < 39;
+        plan->params("in").channelMode = ChannelMode(i / 13 % 4);
+        BuiltinParams settings;
+        settings.mode = float(i / 5 % 3);
+        settings.ratio = 1 + i % 20;
+        settings.midHz = 200 + (i * 130) % 4800;
+        settings.high = float(i % 31) - 15;
+        settings.low = -settings.high;
+        settings.mid = 15;
+        settings.ceiling = -float(i % 24);
+        for (auto* id : {"gate", "eq", "duck", "fold", "limit"}) plan->plugin(id).effect->setParams(settings);
         plan->plugin("duck").bypass = bool((i / 40) % 2);
         engine.panic = i % 200 == 199;
         inside = true;

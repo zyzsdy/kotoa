@@ -11,6 +11,8 @@
 - [Session.cpp](../native/Session.cpp) 启动时先枚举设备，再加载场景并连接设备。首次使用时自动连接已绑定的 WASAPI 设备。默认录音设备可以是 Voicemeeter 的混音输出，当前后端管理的端点不会被重复接入。已识别的虚拟线缆不自动用于监听输出。正常退出时保存连接和紧急总静音状态到 `connections.json`。下次启动时核对场景、后端和端点，并为应用进程额外核对 PID 与创建时间。停止的端点保持停止，安全模式、设备重新插入、切换场景和更换后端都需要逐路确认。
 - [ProcessCapture.cpp](../native/ProcessCapture.cpp) 合并有窗口的应用和 WASAPI 播放会话。以可执行文件完整路径识别来源，独立同名实例再用 PID 和创建时间区分。通过 [Windows 应用回环接口](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/)捕获目标及子进程。支持 Build 20348 起的系统。进程结束、目标无效或访问失败时停止采集，禁止回退到默认设备或全桌面。浏览器标签、应用内部不同音轨和受保护内容无法保证分别捕获。
 - [Devices.cpp](../native/Devices.cpp) 在单独线程打开共享模式 WASAPI 端点。枚举、场景绑定和真正打开音频流分开执行。应用音频、物理设备与 OBS 输出在三种后端下均可配合使用。后端管理的原始端点不会同时列为普通输入和输出，避免绕过逻辑路由造成回授。
+- [物理设备格式](https://learn.microsoft.com/en-us/windows/win32/coreaudio/pkey-audioengine-deviceformat)来自 Windows 的共享模式端点属性。只读取属性不会启动采集。连接时用 [GetMixFormat](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-getmixformat) 判断音频引擎声道数，也可在端点未提供属性时补充显示。应用请求 48 kHz 浮点流。单声道输入在进入路由图前复制到双侧，单声道输出在所有引用求和后取左右平均。两声道及以上设备请求立体声流，交给 WASAPI 做格式转换。
+- [声道控制](../engine/Graph.cpp) 在每张设备卡片单独生效。双声道麦克风的原始峰值在提取或合并之前测量。报告两个声道的接口可能只接了一支话筒，短时间一侧安静也可能是正常的立体声内容，因此不根据静音自动改路由。
 - [场景存储](../web/src/sceneStore.ts) 先备份再迁移可辨识的 0.1 预设。原始副本在 WebView2 本地存储的 `kotoa.scenes.v1.v01.<时间>`。保留自定义的测试驱动路由。当前后端保存在场景的 `backend` 中，切换时释放旧连接，保留节点、插件和连线，等待逐路授权。
 
 | 场景后端 | Kotoa 输入 | Kotoa 输出 | 运行条件 |

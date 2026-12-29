@@ -5,13 +5,33 @@
 
 namespace kotoa {
 namespace {
+constexpr int postFader = -1, preFader = -2;
 void validateControl(const Node& n) {
     if (!std::isfinite(n.db) || n.db < -60 || n.db > 12) throw GraphError("推子超出范围", {n.id});
+    if (!(std::abs(n.pan) <= 100 && std::abs(n.width) <= 100) ||
+        (n.kind != Kind::mixer && (n.pan || n.width || n.swap || n.invert || n.bypass)))
+        throw GraphError("混音器声相或直通参数无效", {n.id});
+    if (n.channelMode < ChannelMode::automatic || n.channelMode > ChannelMode::right ||
+        (n.channelMode != ChannelMode::automatic && n.kind == Kind::mixer))
+        throw GraphError("设备声道模式无效", {n.id});
+    for (const auto& slot : n.slots)
+        if (!validParams(slot.type, slot.params)) throw GraphError("内置插件参数无效", {n.id});
 }
 void requireId(const Id& id) {
     if (id.empty() || id.size() > 256) throw GraphError("标识为空或过长");
 }
 } // namespace
+
+void Parameters::set(const Node& n) noexcept {
+    db = n.db;
+    mute = n.mute;
+    pan = n.pan;
+    width = n.width;
+    swap = n.swap;
+    invert = n.invert;
+    bypass = n.bypass;
+    channelMode = n.channelMode;
+}
 
 void Endpoint::begin(Kind kind, int frames, std::uint64_t tick) noexcept {
     if (started == tick) return;
@@ -67,7 +87,7 @@ float Processor::run(Block& block, int n, int rate, int channels) noexcept {
         const float mix = failed ? 0.f : wet.next();
         for (int c = 0; c < channels; ++c) {
             const float x = block[c][i];
-            block[c][i] = std::isfinite(x) ? dry[c][i] + mix * (x - dry[c][i]) : 0.f;
+            block[c][i] = std::isfinite(x) ? (mix == 1.f ? x : std::lerp(dry[c][i], x, mix)) : 0.f;
         }
         if (channels == 1) block[1][i] = block[0][i];
     }
@@ -88,22 +108,77 @@ struct Plan::Send {
 struct Plan::Stage {
     const Node* spec;
     Parameters controls;
-    Ramp fader;
+    Ramp fader, audible, processing;
+    StereoControl stereo;
     std::shared_ptr<Endpoint> port;
-    Block main;
+    Block main, direct, tapped;
+    Channel wet{};
+    int insertDelay = 0, prime = 0;
+    bool running = true, blending = false;
     std::vector<std::unique_ptr<Processor>> rack;
     std::vector<Send> sends;
     int frames = 0, mark = 0;
     double arrival = 0, delay = 0;
     std::vector<double> auxDelay;
+
+    StereoMatrix matrix() const noexcept {
+        if (spec->kind == Kind::mixer)
+            return StereoMatrix::mixer(controls.pan, controls.width, controls.swap, controls.invert);
+        // Older graphs can request a one-channel device bus. An explicit
+        // side selection must still see the two samples before any fold.
+        const auto mode = controls.channelMode.load();
+        return StereoMatrix::channels(mode == ChannelMode::automatic && spec->channels == 1 ? ChannelMode::sum
+                                                                                            : mode);
+    }
+    void beginMixer() noexcept {
+        const bool bypass = controls.bypass.load();
+        processing.set(bypass ? 0.f : 1.f, spec->rate / 100);
+        running = !bypass || processing.value != 0;
+        // Warm up latent inserts after sleeping, so an old buffered signal
+        // cannot reach the output when the user turns processing back on.
+        if (!running) prime = insertDelay;
+        blending = running && (processing.left || prime);
+        for (int i = 0; i < frames; ++i) {
+            direct[0][i] = main[0][i];
+            direct[1][i] = main[1][i];
+            if (spec->channels == 1) main[0][i] = main[1][i] = .5f * (direct[0][i] + direct[1][i]);
+            if (running && prime) {
+                --prime;
+                wet[i] = 0.f;
+            } else
+                wet[i] = processing.next();
+        }
+    }
+    void finishFader() noexcept {
+        fader.set(gain(controls.db), spec->rate / 100);
+        audible.set(controls.mute ? 0.f : 1.f, spec->rate / 100);
+        for (int i = 0; i < frames; ++i) {
+            const float level = fader.next(), output = audible.next();
+            for (int c = 0; c < 2; ++c) {
+                const float value = main[c][i] * level;
+                main[c][i] = output * (!running   ? direct[c][i]
+                                       : blending ? std::lerp(direct[c][i], value, wet[i])
+                                                  : value);
+            }
+        }
+    }
     void send(int point, std::uint64_t tick) noexcept {
+        const Block* signal = point != postFader && !running ? &direct : &main;
         for (auto& w : sends)
             if (w.point == point) {
+                // Crossfade once at each tap, never once per insert. Two
+                // opposite gain changes in a rack must not create a level spike.
+                if (point != postFader && blending && signal == &main) {
+                    for (int c = 0; c < 2; ++c)
+                        for (int i = 0; i < frames; ++i)
+                            tapped[c][i] = std::lerp(direct[c][i], main[c][i], wet[i]);
+                    signal = &tapped;
+                }
                 if (!w.compensation.frames()) {
-                    w.converter.add(main, frames, *w.target, w.to->frames, w.channels, tick);
+                    w.converter.add(*signal, frames, *w.target, w.to->frames, w.channels, tick);
                 } else {
                     Block converted;
-                    w.converter.add(main, frames, converted, w.to->frames, w.channels, tick);
+                    w.converter.add(*signal, frames, converted, w.to->frames, w.channels, tick);
                     w.compensation.apply(converted, w.to->frames);
                     for (int c = 0; c < 2; ++c)
                         for (int i = 0; i < w.to->frames; ++i) (*w.target)[c][i] += converted[c][i];
@@ -127,9 +202,11 @@ Plan::Plan(Graph input, const Connect& connect, const Instantiate& instantiate) 
         auto& s = *stages.emplace_back(std::make_unique<Stage>());
         nodeById.emplace(n.id, &s);
         s.spec = &n;
-        s.controls.db = n.db;
-        s.controls.mute = n.mute;
-        s.fader = Ramp(n.mute ? 0 : gain(n.db));
+        s.controls.set(n);
+        s.fader = Ramp(gain(n.db));
+        s.audible = Ramp(n.mute ? 0.f : 1.f);
+        s.processing = Ramp(n.bypass ? 0.f : 1.f);
+        s.stereo = StereoControl(s.matrix());
         if (n.kind != Kind::mixer) {
             auto [it, added] = ports.try_emplace(n.device, n.kind, nullptr);
             if (added) it->second.second = connect(n.device, n.kind);
@@ -171,18 +248,20 @@ Plan::Plan(Graph input, const Connect& connect, const Instantiate& instantiate) 
         if (a.spec->kind == Kind::destination || b.spec->kind == Kind::source ||
             (a.spec->kind != Kind::mixer && w.tap != "post"))
             throw GraphError("端口方向无效", {w.from, w.to});
-        int point = -1;
+        int point = postFader;
         if (w.tap == "raw")
             point = 0;
         else if (w.tap == "pre")
-            point = int(a.rack.size());
+            point = preFader;
         else if (w.tap != "post") {
             for (int i = 0; i < int(a.rack.size()); ++i)
                 if (w.tap == "after:" + a.spec->slots[i].id) point = i + 1;
             if (point < 0) throw GraphError("取点插件不存在", {w.from});
         }
         Block* target = &b.main;
-        int channels = b.spec->channels, auxSlot = -1;
+        // Keep both sides until the receiving strip can choose a channel
+        // or split off its direct path. Auxiliary buses keep their layout.
+        int channels = 2, auxSlot = -1;
         if (!w.plugin.empty() || w.bus) {
             for (int i = 0; i < int(b.rack.size()); ++i) {
                 if (b.spec->slots[i].id != w.plugin) continue;
@@ -241,6 +320,11 @@ Plan::Plan(Graph input, const Connect& connect, const Instantiate& instantiate) 
             const double meet = fx->effect ? std::max(points.back(), s->auxDelay[i]) : points.back();
             allocate(fx->alignMain, framesAt(meet - points.back(), n.rate), n.rate, n.id);
             allocate(fx->alignDry, samples, n.rate, n.id);
+            const int delay = fx->alignMain.frames() + samples;
+            if (delay > budget) throw GraphError("路径延迟超出补偿范围，请移除高延迟插件", {n.id});
+            budget -= delay;
+            fx->alignDirect.prepare(delay);
+            s->insertDelay += delay;
             s->auxDelay[i] = meet;
             points.push_back(meet + 1000. * samples / n.rate);
         }
@@ -307,10 +391,12 @@ void Plan::setControls(const Graph& next) {
     if (!structurallyEqual(next)) throw GraphError("拓扑已改变");
     for (const auto& n : next.nodes) validateControl(n);
     for (const auto& n : next.nodes) {
-        auto& p = params(n.id);
-        p.db = n.db;
-        p.mute = n.mute;
-        for (const auto& slot : n.slots) plugin(slot.id).bypass = slot.bypass;
+        params(n.id).set(n);
+        for (const auto& slot : n.slots) {
+            auto& fx = plugin(slot.id);
+            fx.bypass = slot.bypass;
+            if (fx.effect) fx.effect->setParams(slot.params);
+        }
     }
 }
 
@@ -330,23 +416,23 @@ void Plan::render(std::uint64_t tick, int count, int progress, bool leaving, boo
         auto& b = s->main;
         if (n.kind == Kind::source) {
             const auto& data = s->port->data;
-            for (int i = 0; i < frames; ++i) {
-                b[0][i] = n.channels == 1 ? .5f * (data[0][i] + data[1][i]) : data[0][i];
-                b[1][i] = n.channels == 1 ? b[0][i] : data[1][i];
+            if (n.device.starts_with("capture:")) s->controls.meter.measureInput(data, frames);
+            for (int c = 0; c < 2; ++c) std::copy_n(data[c].data(), frames, b[c].data());
+        }
+        float gr = 0;
+        if (n.kind == Kind::mixer) {
+            s->beginMixer();
+            s->send(0, tick);
+            for (int j = 0; j < int(s->rack.size()); ++j) {
+                auto& fx = *s->rack[j];
+                fx.alignDirect.apply(s->direct, frames);
+                if (s->running) gr = std::min(gr, fx.run(b, frames, n.rate, n.channels));
+                s->send(j + 1, tick);
             }
         }
-        s->send(0, tick);
-        float gr = 0;
-        for (int j = 0; j < int(s->rack.size()); ++j) {
-            gr = std::min(gr, s->rack[j]->run(b, frames, n.rate, n.channels));
-            s->send(j + 1, tick);
-        }
-        s->fader.set(s->controls.mute ? 0.f : gain(s->controls.db), n.rate / 100);
-        for (int i = 0; i < frames; ++i) {
-            const float value = s->fader.next();
-            b[0][i] *= value;
-            b[1][i] *= value;
-        }
+        if (s->running) s->stereo.apply(b, frames, s->matrix(), n.rate / 100);
+        if (n.kind == Kind::mixer) s->send(preFader, tick);
+        s->finishFader();
         if (n.kind == Kind::destination) {
             if (panic || !s->port->ready) b.clear(frames);
             for (int i = 0; i < frames; ++i) {
@@ -355,8 +441,8 @@ void Plan::render(std::uint64_t tick, int count, int progress, bool leaving, boo
                 for (int c = 0; c < 2; ++c) s->port->data[c][i] += b[c][i] * f;
             }
         } else {
-            s->controls.meter.measure(b, frames, gr);
-            s->send(-1, tick);
+            s->controls.meter.measure(b, frames, gr * s->processing.value);
+            s->send(postFader, tick);
         }
     }
 }

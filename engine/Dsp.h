@@ -9,6 +9,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace kotoa {
@@ -60,6 +61,23 @@ struct Ramp {
     }
 };
 
+enum class ChannelMode { automatic, sum, left, right };
+struct StereoMatrix {
+    float ll = 1, lr = 0, rl = 0, rr = 1;
+    static StereoMatrix channels(ChannelMode mode) noexcept;
+    // Both knobs are centred at zero. Negative width separates, positive merges.
+    static StereoMatrix mixer(float pan, float width, bool swap, bool invert) noexcept;
+};
+class StereoControl {
+  public:
+    explicit StereoControl(StereoMatrix matrix = {}) noexcept
+        : ll(matrix.ll), lr(matrix.lr), rl(matrix.rl), rr(matrix.rr) {}
+    void apply(Block&, int frames, StereoMatrix target, int fade) noexcept;
+
+  private:
+    Ramp ll, lr, rl, rr;
+};
+
 // 64-tap causal windowed-sinc filter. Each wire retains its own history.
 // The two immutable coefficient banks are shared across all graphs.
 class Converter {
@@ -109,9 +127,28 @@ class DelayLine {
     std::size_t index = 0;
 };
 
+// Scene units are dB, Hz and milliseconds. Only fields listed for the
+// particular insert are accepted from the UI.
+struct BuiltinParams {
+    float gateThreshold = -46, attack = 5, hold = 40, release = 160;
+    float highPass = 80, low = 0, mid = 0, midHz = 1000, high = 0;
+    float duckThreshold = -22.5f, ratio = 20, depth = 16;
+    float input = 0, ceiling = -1, limiterRelease = 60;
+    float mode = 0; // 0 = sum, 1 = left, 2 = right.
+    bool operator==(const BuiltinParams&) const = default;
+};
+struct ParamRule {
+    const char* name;
+    float min, max;
+    float BuiltinParams::*field;
+};
+std::span<const ParamRule> paramRules(std::string_view type) noexcept;
+bool validParams(std::string_view type, const BuiltinParams&) noexcept;
+
 struct Effect {
     virtual ~Effect() = default;
     virtual void process(Block& io, int frames, std::span<Auxiliary> aux) noexcept = 0;
+    virtual void setParams(const BuiltinParams&) noexcept {}
     virtual int latency() const noexcept { return 0; }
     virtual float reduction() const noexcept { return 0.f; }
     virtual bool failed() const noexcept { return false; }
@@ -130,13 +167,16 @@ struct Slot {
     std::vector<Bus> buses;
     // An empty reason means the processor is usable.
     std::string error;
+    BuiltinParams params;
 };
 
 std::unique_ptr<Effect> builtin(Slot& slot, int rate, int channels);
 
 struct Meter {
     std::atomic<float> peak[2]{}, rms[2]{}, reduction{};
+    std::atomic<float> inputPeak[2]{};
     std::atomic<bool> clip{false};
+    void measureInput(const Block& block, int count) noexcept;
     void measure(const Block& block, int count, float gr = 0.f) noexcept;
 };
 

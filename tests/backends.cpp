@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "Banana.h"
 #include "Devices.h"
+#include <mmreg.h>
 #include <iostream>
 #include <cstdlib>
 using namespace kotoa;
@@ -15,6 +16,35 @@ extern "C" __declspec(dllimport) long WINAPI TestHistory();
     } while (false)
 namespace {
 void endpoints() {
+    WAVEFORMATEX format{WAVE_FORMAT_PCM, 1, 44100, 88200, 2, 16, 0};
+    const auto mono = DeviceFormat::fromBlob(&format, sizeof(format));
+    CHECK(mono.rate == 44100 && mono.channels == 1 && mono.clientChannels() == 1);
+    format.nChannels = 2;
+    format.nSamplesPerSec = 96000;
+    const auto stereo = DeviceFormat::fromBlob(&format, sizeof(format));
+    CHECK(stereo.rate == 96000 && stereo.channels == 2 && stereo.clientChannels() == 2);
+    const float samples[]{.5f, -.25f};
+    const auto single = mono.readClientFrame(samples);
+    CHECK(single.l == .5f && single.r == .5f);
+    const auto pair = stereo.readClientFrame(samples);
+    CHECK(pair.l == .5f && pair.r == -.25f);
+    float output[]{0, 23};
+    mono.writeClientFrame(output, pair);
+    CHECK(output[0] == .125f && output[1] == 23);
+    stereo.writeClientFrame(output, pair);
+    CHECK(output[0] == .5f && output[1] == -.25f);
+    format.nChannels = 8;
+    const auto surround = DeviceFormat::fromBlob(&format, sizeof(format));
+    CHECK(surround.channels == 8 && surround.clientChannels() == 2);
+    CHECK(!DeviceFormat{}.clientChannels());
+    CHECK(!DeviceFormat::fromBlob(nullptr, 0).known());
+    CHECK(!DeviceFormat::fromBlob(&format, sizeof(format) - 1).known());
+    format.cbSize = 22;
+    CHECK(!DeviceFormat::fromBlob(&format, sizeof(format)).known());
+    format.cbSize = 0;
+    format.nChannels = 0;
+    CHECK(!DeviceFormat::fromBlob(&format, sizeof(format)).known());
+    std::cout << "Endpoint format, mono/stereo selection and malformed property checks passed\n";
     const Text vb("VB-Audio Virtual Cable");
     using enum EndpointRole;
     CHECK(classifyEndpoint(Kind::destination, {}, vb, "CABLE Input", "renamed") == cableSend);

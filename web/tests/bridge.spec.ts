@@ -84,6 +84,120 @@ test('rejection rolls back both UI and saved data; asynchronous plugin faults su
   await expect(p.locator('[data-wire="voice-music"]')).toContainText('侧链暂停')
 })
 
+test('physical cards follow the Windows format, preserve manual selection and never auto-resume', async ({
+  page: p,
+}) => {
+  const mono: Device = {
+    id: 'capture:mono',
+    name: '单声道麦克风',
+    state: 'online',
+    kind: 'source',
+    active: true,
+    sampleRate: 44100,
+    channels: 1,
+    streamRate: 48000,
+    streamChannels: 1,
+  }
+  const stereo: Device = {
+    ...mono,
+    id: 'capture:stereo',
+    name: '录音接口',
+    channels: 2,
+    streamChannels: 2,
+    sampleRate: 96000,
+  }
+  const surround: Device = { ...phones, channels: 8, sampleRate: 48000 }
+  const report = (...devices: Device[]) => reply(p, { type: 'devices', devices, driver: false })
+  const mic = node(p, 'usb')
+  const inspector = p.locator('.inspector')
+  const format = inspector.locator('.hardware-format')
+  const selected = (id: string) =>
+    p.evaluate(
+      (id) =>
+        window.calls
+          .filter((c) => c.type === 'sync')
+          .at(-1)!
+          .scene.nodes.find((n) => n.id === id),
+      id,
+    )
+  await report(mono, stereo, surround)
+  await expect(p.locator('.node .device-channels')).toHaveCount(2)
+  await mic.locator('.node-name').click()
+  await inspector.locator('select').first().selectOption(mono.id)
+  await expect(mic.locator('[data-mode=auto]')).toHaveText('自动 1ch')
+  await expect(mic.locator('[data-mode=auto]')).toHaveAttribute('aria-pressed', 'true')
+  await expect(mic.locator('.meter span')).toHaveCount(1)
+  await expect(format).toContainText('44.1 kHz')
+  await expect(format).toContainText('1 · 单声道')
+  await expect(format).toContainText('48 kHz · 单声道')
+  await expect(format.locator('.input-peaks')).toHaveCount(0)
+  await inspector.locator('select').first().selectOption(stereo.id)
+  await expect(mic.locator('[data-mode=auto]')).toHaveText('自动 2ch')
+  await expect(mic.locator('.meter span')).toHaveCount(2)
+  await expect(format).toContainText('96 kHz')
+  await expect(format).toContainText('2 · 立体声')
+  await mic.locator('[data-mode=left]').click()
+  await expect(format.locator('[data-mode=left]')).toHaveAttribute('aria-pressed', 'true')
+  await expect(format.locator('.input-side')).toHaveCount(2)
+  await reply(p, {
+    type: 'meters',
+    cpu: 0,
+    drops: 0,
+    levels: [['usb', -12, -12, false, 0, -15, -15, -12, -120]],
+  })
+  await expect(format.locator('.input-side code')).toHaveText(['-12.0', '−∞'])
+  await expect(mic.locator('.meter span').nth(1)).toHaveCSS('--v', '80%')
+  expect(await selected('usb')).toMatchObject({ channelMode: 'left', channels: 2, device: stereo.id })
+  await format.locator('[data-mode=right]').click()
+  await expect(mic.locator('[data-mode=right]')).toHaveAttribute('aria-pressed', 'true')
+  await report({ ...stereo, state: 'offline', active: false })
+  await expect(format.locator('.input-peaks')).toHaveCount(0)
+  await expect(format).toContainText('未知')
+  await expect(format).not.toContainText('96 kHz')
+  await report(mono, { ...stereo, state: 'guarded', active: false, sampleRate: 48000 }, surround)
+  await expect(mic.locator('[data-mode=right]')).toHaveAttribute('aria-pressed', 'true')
+  await expect(format).not.toContainText('应用音频流')
+  await expect(format).toContainText('48 kHz')
+  await p.reload()
+  await report(mono, stereo, surround)
+  await expect(mic.locator('[data-mode=right]')).toHaveAttribute('aria-pressed', 'true')
+  await mic.locator('.node-name').click()
+  await inspector.locator('select').first().selectOption(mono.id)
+  await expect(mic.locator('[data-mode=auto]')).toHaveAttribute('aria-pressed', 'true')
+  const output = node(p, 'phones')
+  await output.locator('.node-name').click()
+  await inspector.locator('select').first().selectOption(surround.id)
+  await expect(format).toContainText('8 声道')
+  await output.locator('[data-mode=sum]').click()
+  await expect(format.locator('[data-mode=sum]')).toHaveAttribute('aria-pressed', 'true')
+  expect(await selected('phones')).toMatchObject({ channelMode: 'sum', device: phones.id })
+  expect(await p.evaluate(() => window.calls.some((a) => a.type === 'resume'))).toBe(false)
+  await node(p, 'player').locator('.node-name').click()
+  await expect(format).toHaveCount(0)
+})
+
+test('host rejection restores a built-in panel and preserves previously accepted mixer edits', async ({
+  page: p,
+}) => {
+  const music = node(p, 'music')
+  await music.locator('.swap').click()
+  await music.locator('.slot-label').click()
+  const field = p.locator('[data-param=threshold] input[type=number]')
+  await field.fill('-35')
+  await field.press('Enter')
+  await expect(field).toHaveValue('-35')
+  await p.evaluate(() => (window.rejectNext = true))
+  await field.fill('-20')
+  await field.press('Enter')
+  await expect(p.getByRole('status')).toContainText('宿主拒绝')
+  await expect(music.locator('.swap')).toHaveAttribute('aria-pressed', 'true')
+  if (!(await field.isVisible())) await music.locator('.slot-label').click()
+  await expect(field).toHaveValue('-35')
+  await p.reload()
+  await music.locator('.slot-label').click()
+  await expect(field).toHaveValue('-35')
+})
+
 test('installs OBS only after explicit confirmation and never sends a path from the UI', async ({
   page: p,
 }) => {
@@ -252,6 +366,70 @@ test('VST shell scan reports progress and selects the matching WLM meter', async
   expect(scene.nodes.find((n) => n.id === 'music')!.slots.at(-1)?.type).toBe('vst:wlm3')
 })
 
+test('mixer controls, physical formats and parameter panels fit all locales and themes at minimum size', async ({
+  page: p,
+}) => {
+  test.setTimeout(45000)
+  await p.setViewportSize({ width: 1016, height: 672 })
+  const mic: Device = {
+    kind: 'source',
+    id: 'capture:device',
+    name: 'Mic',
+    state: 'online',
+    active: true,
+    sampleRate: 44100,
+    channels: 2,
+    streamChannels: 2,
+    streamRate: 48000,
+  }
+  await reply(p, { type: 'devices', devices: [mic], driver: false })
+  await node(p, 'usb').locator('.node-name').click()
+  await p.locator('.inspector select').first().selectOption(mic.id)
+  await node(p, 'call').locator('.add-effect').click()
+  await p.locator('.effect-choice').filter({ hasText: '单声道合并' }).click()
+  await node(p, 'music').locator('[data-dial=width]').press('Home')
+  await node(p, 'voice').locator('[data-dial=pan]').press('End')
+  const overflow = (selector: string) =>
+    p
+      .locator(selector)
+      .evaluateAll((els) =>
+        els
+          .filter((el) => el.scrollWidth > el.clientWidth + 1)
+          .map((el) => [el.className, el.textContent?.slice(0, 30), el.scrollWidth - el.clientWidth]),
+      )
+  for (const theme of ['dark', 'light'] as const) {
+    await p.emulateMedia({ colorScheme: theme })
+    for (const lang of ['zh', 'en', 'ja']) {
+      await p.locator('.global-trigger').click()
+      await p.locator('.preferences select').selectOption(lang)
+      await p.locator('.close-settings').click()
+      await node(p, 'usb').locator('.node-name').click()
+      await expect(p.locator('.hardware-format')).toContainText('44.1 kHz')
+      await expect(node(p, 'usb').locator('[data-mode=auto]')).toContainText('2ch')
+      const cards =
+        '.hardware-format,.hardware-format .setting,.device-channels,.device-channels button,.mixer-head,.controls,.primary-gain,.stereo-controls,.dial-face,.stereo-controls button'
+      expect.soft(await overflow(cards), lang + ' ' + theme).toEqual([])
+      await node(p, 'voice').locator('[data-dial=pan]').hover()
+      await expect(p.getByRole('tooltip')).toBeInViewport({ ratio: 1 })
+      await expect(p.getByRole('tooltip')).toContainText('R 100%')
+      await expect(node(p, 'voice').locator('.stereo-controls')).toHaveText('')
+      for (const id of ['voice', 'music', 'call', 'master']) {
+        await node(p, id).locator('.slot-label').last().click()
+        await expect(p.locator('.popover.settings')).toBeInViewport({ ratio: 0.999 })
+        expect
+          .soft(
+            await overflow(
+              '.effect-param,.mono-options,.mono-options button,.effect-actions,.popover.settings,.effect-settings,.effect-actions button',
+            ),
+            lang + ' ' + theme + ' ' + id,
+          )
+          .toEqual([])
+        await p.keyboard.press('Escape')
+      }
+    }
+  }
+})
+
 test('VST picker and skipped modules fit both themes and all locales at minimum size', async ({
   page: p,
 }) => {
@@ -327,6 +505,11 @@ test('mini-bar reflects the host and forwards fine/coarse gain changes without a
   await expect.poll(() => p.evaluate(() => window.calls.map((c) => c.type))).toEqual(['miniReady'])
   await reply(p, { type: 'miniState', scene, panic: false, horizontal: false })
   const first = p.locator('.mini-track').first()
+  const fitsNames = () =>
+    p
+      .locator('.mini-name > b')
+      .evaluateAll((names) => names.length === 5 && names.every((el) => el.scrollWidth <= el.clientWidth + 1))
+  expect(await fitsNames()).toBe(true)
   await first.hover()
   await p.mouse.wheel(0, 120)
   await p.keyboard.down('Shift')
@@ -342,8 +525,17 @@ test('mini-bar reflects the host and forwards fine/coarse gain changes without a
       { type: 'miniAction', action: 'adjust', delta: 0.2, id: 'voice' },
       { type: 'miniAction', action: 'adjust', delta: 0.05, id: 'voice' },
     ])
+  await first.locator('.mixer-switch').click()
+  expect(await p.evaluate(() => window.calls.at(-1))).toEqual({
+    type: 'miniAction',
+    action: 'bypass',
+    id: 'voice',
+  })
+  scene.nodes.find((n) => n.id === 'voice')!.bypass = true
   await p.setViewportSize({ width: 895, height: 64 })
   await reply(p, { type: 'miniState', scene, panic: true, horizontal: true })
+  await expect(first.locator('.mixer-switch')).toHaveAttribute('aria-pressed', 'false')
+  expect(await fitsNames()).toBe(true)
   await expect(p.locator('.minibar')).toHaveClass(/row/)
   await expect(p.locator('.panic')).toBeInViewport({ ratio: 1 })
   await expect(p.locator('.panic')).toHaveText('恢复')

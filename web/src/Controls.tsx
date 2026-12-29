@@ -16,6 +16,7 @@ import {
   VolumeX,
 } from 'lucide-react'
 import { native, send, subscribeMeters } from './bridge'
+import { channelModes, modeDescription, modeName } from './builtins'
 import {
   adjust,
   confirmAction,
@@ -36,6 +37,7 @@ import {
   deviceLabel,
   isVirtual,
   isObs,
+  isPhysical,
   isProcess,
   layoutText,
   rateText,
@@ -113,17 +115,66 @@ export function Pin({ node: n, full = false }: { node: Track; full?: boolean }) 
 }
 
 const pct = (v: number) => Math.min(100, Math.max(0, ((v + 60) * 100) / 60))
+
+// Keep the pre-routing inputs visible even when a channel is being copied.
+// The card meter continues to show the resulting signal sent downstream.
+export function InputPeaks({ node }: { node: Track }) {
+  const rows = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const bars = Array.from(rows.current!.querySelectorAll<HTMLElement>('.meter > span'))
+    const labels = Array.from(rows.current!.querySelectorAll('.input-side code'))
+    const peak = [-120, -120],
+      hold = [0, 0]
+    return subscribeMeters(node.id, (frame) => {
+      const now = performance.now()
+      for (const c of [0, 1]) {
+        const db = c === 0 ? frame[7] : frame[8]
+        if (db === undefined) continue
+        if (db >= peak[c] || now >= hold[c]) {
+          peak[c] = db
+          hold[c] = now + 750
+          labels[c].textContent = db <= -120 ? '−∞' : db.toFixed(1)
+        }
+        bars[c].style.setProperty('--v', pct(db) + '%')
+        bars[c].style.setProperty('--peak', pct(peak[c]) + '%')
+      }
+    })
+  }, [node.id])
+  return (
+    <div className="input-peaks" ref={rows}>
+      <div className="setting">
+        {tr('声道处理前的输入')}
+        <code>dBFS</code>
+      </div>
+      {['L', 'R'].map((side) => (
+        <div className="input-side" key={side}>
+          <b>{side}</b>
+          <div className="meter horizontal">
+            <span>
+              <i />
+              <b />
+            </span>
+          </div>
+          <code>—</code>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 export function Meter({
   node,
   horizontal = false,
   wide = false,
+  split = false,
 }: {
   node: Track
   horizontal?: boolean
   wide?: boolean
+  split?: boolean
 }) {
   const el = useRef<HTMLButtonElement>(null)
-  const count = horizontal ? 1 : node.channels
+  const count = horizontal ? (split ? 2 : 1) : node.bypass || node.pan ? 2 : node.channels
   useEffect(() => {
     const host = el.current!
     const bars = Array.from(host.children) as HTMLElement[]
@@ -137,7 +188,7 @@ export function Meter({
       last = now
       host.classList.toggle('clipped', frame[3])
       for (let i = 0; i < bars.length; i++) {
-        const level = horizontal ? Math.max(frame[1], frame[2]) : i === 0 ? frame[1] : frame[2]
+        const level = count === 1 ? Math.max(frame[1], frame[2]) : i === 0 ? frame[1] : frame[2]
         current[i] = Math.max(level, current[i] - delta * 62)
         if (level >= peak[i]) {
           peak[i] = level
@@ -151,10 +202,12 @@ export function Meter({
   }, [node.id, count, horizontal])
   return (
     <button
-      className={'meter ' + (horizontal ? 'horizontal ' : '') + (wide ? 'wide' : '')}
+      className={
+        'meter ' + (horizontal ? 'horizontal ' : '') + (split ? 'split ' : '') + (wide ? 'wide' : '')
+      }
       ref={el}
       aria-label={nameOf(node) + tr(' 电平，点击清除削波')}
-      title={tr('峰值保持 1.2 秒 · 点击清除削波')}
+      title={(split ? tr('上方为左声道，下方为右声道') + '\n' : '') + tr('峰值保持 1.2 秒 · 点击清除削波')}
       onClick={() => send('clearClip', { id: node.id })}
     >
       {Array.from({ length: count }, (_, i) => (
@@ -296,8 +349,12 @@ export function Mute({
 }
 export function Gain({ node: n }: { node: Track }) {
   return (
-    <button className="db" title={tr('双击归零')} onDoubleClick={() => adjust(n.id, 0)}>
-      {dbText(n.db)}
+    <button
+      className="db"
+      title={tr('输出增益') + ' · ' + dbText(n.db) + ' · ' + tr('双击归零')}
+      onDoubleClick={() => adjust(n.id, 0)}
+    >
+      {n.bypass && !n.compact ? tr('直通') : dbText(n.db)}
     </button>
   )
 }
@@ -365,6 +422,42 @@ export function Resume({ device: d }: { device: Device }) {
     </button>
   )
 }
+function clientChannels(d?: Device) {
+  if (!d || d.state === 'offline') return
+  if (d.active && d.streamChannels) return d.streamChannels
+  if (d.channels) return Math.min(d.channels, 2)
+}
+export function DeviceChannels({ node: n, device: d }: { node: Track; device?: Device }) {
+  const channels = clientChannels(d)
+  const labels = {
+    auto: modeName('auto') + (channels ? ' ' + channels + 'ch' : ''),
+    sum: modeName('sum'),
+    left: 'L→LR',
+    right: 'R→LR',
+  }
+  return (
+    <div className="device-channels" role="group" aria-label={nameOf(n) + ' ' + tr('声道模式')}>
+      {channelModes.map((mode) => {
+        const title = modeDescription(mode)
+        return (
+          <button
+            key={mode}
+            data-mode={mode}
+            title={title}
+            aria-label={title}
+            aria-pressed={n.channelMode === mode}
+            onClick={() => {
+              if (n.channelMode !== mode) updateNode(n.id, { channelMode: mode })
+            }}
+          >
+            {labels[mode]}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
 export function EndpointCard({ node: n }: { node: Track }) {
   const s = useStudio()
   const d = s.devices.find((it) => it.id === n.device)
@@ -414,6 +507,7 @@ export function EndpointCard({ node: n }: { node: Track }) {
           </button>
         )}
       </div>
+      {isPhysical(n.device) && <DeviceChannels node={n} device={d} />}
       {status === 'online' ? (
         <>
           <div className="device-level">
@@ -423,7 +517,7 @@ export function EndpointCard({ node: n }: { node: Track }) {
                 {connectionLabel}
               </span>
             )}
-            <Meter node={n} horizontal />
+            <Meter node={n} horizontal split={isPhysical(n.device) && clientChannels(d) === 2} />
           </div>
           {!source && <DeviceActions node={n} />}
         </>
@@ -459,7 +553,7 @@ export function EndpointCard({ node: n }: { node: Track }) {
 
 export function openEffect(n: Track, id: string, el: HTMLElement) {
   const p = n.slots.find((f) => f.id === id)!
-  if (read().faults[p.id]) {
+  if (read().faults[p.id] && !p.params) {
     select([n.id])
     return
   }

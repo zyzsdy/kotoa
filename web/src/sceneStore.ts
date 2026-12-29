@@ -1,7 +1,79 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { checkScene, template, type Scene, isVirtual } from './model'
+import { defaultParams } from './builtins'
+import {
+  checkScene,
+  isPhysical,
+  isVirtual,
+  mixerDefaults,
+  nodeOf,
+  outgoing,
+  sameWire,
+  stock,
+  template,
+  type Scene,
+  type Tap,
+} from './model'
 
 export const sceneKey = 'kotoa.scenes.v1'
+
+function upgradeControls(scene: Scene) {
+  // Original scenes have none of these fields. Partial data in a modern
+  // scene must go through normal validation and recovery, not a reset.
+  const fields = [...Object.keys(mixerDefaults), 'channelMode']
+  if (scene.nodes.some((n) => fields.some((key) => Object.hasOwn(n, key)))) return
+  for (const n of scene.nodes) {
+    Object.assign(n, mixerDefaults)
+    n.channelMode = 'auto'
+    if (isPhysical(n.device) && n.channels === 1) {
+      // The old mic preset folded before the mono voice strip. Preserve
+      // explicit folds on other paths but keep both sides available to L/R.
+      const wasMono = outgoing(scene, n.id).every((w) => !w.plugin && nodeOf(scene, w.to)?.channels === 1)
+      if (n.kind !== 'source' || !wasMono) n.channelMode = 'sum'
+      n.channels = 2
+    }
+    for (const slot of n.slots) {
+      const spec = stock.find((entry) => entry.type === slot.type)
+      if (!spec || spec.type === 'mono' || Object.hasOwn(slot, 'params')) continue
+      slot.name = spec.name
+      slot.category = spec.category
+      slot.params = defaultParams(slot.type)
+    }
+  }
+}
+
+// The retired insert multiplied the side signal by 1.2. Map its sends
+// to the corresponding surviving boundary, keeping wire and effect IDs.
+function upgradeWidth(scene: Scene) {
+  let changed = false
+  for (const n of scene.nodes) {
+    const slots = n.slots.filter((p) => p.type !== 'width')
+    if (slots.length === n.slots.length) continue
+    changed = true
+    let previous: Tap = 'raw'
+    const moved = new Map<string, Tap>()
+    let count = 0
+    for (const p of n.slots) {
+      if (p.type !== 'width') {
+        previous = `after:${p.id}`
+        continue
+      }
+      if (!p.bypass && n.channels === 2) ++count
+      const last = !slots.length || previous === 'after:' + slots.at(-1)!.id
+      moved.set('after:' + p.id, last && count ? 'pre' : previous)
+    }
+    n.slots = slots
+    if (count) n.width = Math.max(-100, Math.round(100 - (100 - n.width) * 1.2 ** count))
+    const retained = scene.wires.filter((w) => !moved.has(w.tap))
+    for (const wire of outgoing(scene, n.id)) {
+      const next = moved.get(wire.tap)
+      if (!next) continue
+      wire.tap = next
+      if (!retained.some((w) => sameWire(w, wire))) retained.push(wire)
+    }
+    scene.wires = scene.wires.filter((w) => retained.includes(w))
+  }
+  return changed
+}
 
 // A 0.1 custom graph may deliberately target the test driver. Only map the
 // known preset bindings; never silently collapse unrelated output buses.
@@ -68,14 +140,23 @@ export function readScenes(storage: Pick<Storage, 'getItem' | 'setItem'>) {
     if (raw !== null) {
       let damaged = 0
       let upgraded = false
+      let movedWidth = false
+      let combinedSends = false
       try {
         const list: unknown = JSON.parse(raw)
         if (!Array.isArray(list)) throw Error()
         const seen = new Set<string>()
         for (const scene of list) {
           try {
+            upgradeControls(scene)
             if (upgrade(scene)) upgraded = true
             checkScene(scene)
+            const sends = scene.wires.length
+            if (upgradeWidth(scene)) {
+              movedWidth = true
+              if (scene.wires.length < sends) combinedSends = true
+              checkScene(scene)
+            }
             upgradeLayout(scene)
             if (seen.has(scene.id)) throw Error()
             scenes.push(scene)
@@ -90,9 +171,13 @@ export function readScenes(storage: Pick<Storage, 'getItem' | 'setItem'>) {
       if (damaged) {
         storage.setItem(sceneKey + '.recovery.' + Date.now(), raw)
         warning = '部分场景无法读取，已保留原始备份并载入可用场景'
-      } else if (upgraded) {
-        storage.setItem(sceneKey + '.v01.' + Date.now(), raw)
-        warning = '已备份旧场景。请在设备绑定中核对应用进程和输出。'
+      } else if (upgraded || movedWidth) {
+        storage.setItem(sceneKey + (upgraded ? '.v01.' : '.width.') + Date.now(), raw)
+        warning = combinedSends
+          ? '已备份旧场景。迁移宽度后合并了重复连线，请核对取点和音量。'
+          : movedWidth
+            ? '已备份旧场景。立体声扩展已移至混音器，请核对宽度和连线取点。'
+            : '已备份旧场景。请在设备绑定中核对应用进程和输出。'
       }
     }
   } catch {

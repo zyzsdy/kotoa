@@ -12,6 +12,25 @@ enum class Backend { cable, banana, native };
 enum class EndpointRole { regular, cableSend, cableOther, voicemeeter };
 EndpointRole classifyEndpoint(Kind, const Text& association, const Text& adapter, const Text& description,
                               const Text& name);
+struct DeviceFormat {
+    unsigned rate{}, channels{};
+    static DeviceFormat fromBlob(const void* data, std::size_t bytes) noexcept;
+    bool known() const noexcept { return rate && channels; }
+    unsigned clientChannels() const noexcept { return std::min(channels, 2u); }
+    // WASAPI converts multichannel endpoints to the requested stereo client.
+    // A mono input has one sample per frame. Keep it at unity in both ears.
+    ClockFifo::Pair readClientFrame(const float* frame) const noexcept {
+        return {frame[0], channels == 1 ? frame[0] : frame[1]};
+    }
+    void writeClientFrame(float* frame, ClockFifo::Pair pair) const noexcept {
+        if (channels == 1)
+            frame[0] = .5f * (pair.l + pair.r);
+        else {
+            frame[0] = pair.l;
+            frame[1] = pair.r;
+        }
+    }
+};
 struct HardwareInfo {
     Id id;
     Kind kind;
@@ -20,6 +39,7 @@ struct HardwareInfo {
     DWORD pid{};
     uint64_t created{};
     bool playing{}, systemDefault{};
+    DeviceFormat format;
     bool managed(Backend mode) const {
         return (mode == Backend::cable &&
                 (role == EndpointRole::cableSend || role == EndpointRole::cableOther)) ||
@@ -52,6 +72,7 @@ class Port final : public Endpoint {
     uint64_t appBirth{};
     Id boundEndpoint;
     Text startupError;
+    std::atomic<DeviceFormat> mixFormat{};
     std::atomic<unsigned> inputRate{clockRate};
     std::atomic<unsigned> initialGap{};
     Id id;

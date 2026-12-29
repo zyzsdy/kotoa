@@ -15,6 +15,7 @@ import {
   type Track,
 } from './model'
 import { mainInputs, rowY, size, spacing, tapY } from './geometry'
+import { MixerSwitch, StereoControls } from './Stereo'
 
 export type StartCable = (e: PointerEvent, n: Track, tap: Tap) => void
 export function Jacks({ node: n, start }: { node: Track; start: StartCable }) {
@@ -66,7 +67,9 @@ export function Jacks({ node: n, start }: { node: Track; start: StartCable }) {
           <span
             key={p.id}
             className={
-              'jack aux ' + (active ? 'active ' : '') + (p.bypass || s.faults[p.id] ? 'bypassed' : '')
+              'jack aux ' +
+              (active ? 'active ' : '') +
+              (n.bypass || p.bypass || s.faults[p.id] ? 'bypassed' : '')
             }
             data-aux={p.id}
             title={nameOf(p) + tr(' · 侧链输入')}
@@ -94,7 +97,7 @@ function EffectRow({
   const connected = s.scene.wires.some((w) => w.plugin === p.id)
   const fault = s.faults[p.id] || localFault(p, n)
   const missing = fault?.includes('缺失')
-  const active = connected && !p.bypass && !fault
+  const active = connected && !n.bypass && !p.bypass && !fault
   return (
     <div
       className={
@@ -102,7 +105,7 @@ function EffectRow({
         (p.bypass ? 'bypassed ' : '') +
         (active ? 'sc ' : '') +
         (fault ? (missing ? 'missing ' : 'incompatible ') : '') +
-        (s.editors.includes(p.id) ? 'opened ' : '') +
+        (s.editors.includes(p.id) || (s.menu?.kind === 'settings' && s.menu.slot === p.id) ? 'opened ' : '') +
         (over === index ? 'over' : '')
       }
       data-slot={p.id}
@@ -171,9 +174,11 @@ function EffectRow({
             ? tr('SC 活跃')
             : connected
               ? tr('SC 暂停')
-              : p.type === 'limit'
-                ? '−1 dBFS'
-                : formatOf(p)}
+              : p.type === 'limit' && p.params
+                ? p.params.ceiling.toString().replace('-', '−') + ' dBFS'
+                : p.type === 'mono' && p.params
+                  ? ['L+R', 'L→LR', 'R→LR'][p.params.mode]
+                  : formatOf(p)}
       </button>
     </div>
   )
@@ -187,6 +192,7 @@ export function Mixer({ node: n }: { node: Track }) {
     <>
       <span className="stripe" />
       <div className="mixer-head">
+        <MixerSwitch node={n} />
         <Name node={n} />
         <Format node={n} />
         <i className="spacer" />
@@ -208,7 +214,7 @@ export function Mixer({ node: n }: { node: Track }) {
           {n.slots.map((p, i) => (
             <EffectRow key={p.id} node={n} slot={p} index={i} over={over} setOver={setOver} />
           ))}
-          {!n.slots.length && !n.compact && <span>{tr('无效果器（直通）')}</span>}
+          {!n.slots.length && !n.compact && <span>{tr('无效果器')}</span>}
           <button
             className={'add-effect ' + (n.compact && n.slots.length ? 'tiny' : '')}
             disabled={locked(s)}
@@ -225,7 +231,7 @@ export function Mixer({ node: n }: { node: Track }) {
           <>
             <div className="bus-strip">
               <div>
-                <span>{tr('输出增益')}</span>
+                <span>{n.bypass ? tr('混音器直通') : tr('输出增益')}</span>
                 <Gain node={n} />
               </div>
               <Meter node={n} horizontal />
@@ -238,7 +244,7 @@ export function Mixer({ node: n }: { node: Track }) {
             <Fader node={n} />
             <Meter node={n} />
             <div className="primary-gain">
-              <span>{tr('输出增益')}</span>
+              <StereoControls node={n} />
               <Gain node={n} />
               <Mute node={n} />
             </div>

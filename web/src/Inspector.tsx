@@ -1,4 +1,5 @@
 import { tr, hostText } from './i18n'
+import { modeDescription } from './builtins'
 import {
   ArrowRight,
   ChevronDown,
@@ -19,6 +20,7 @@ import {
   isNative,
   isVirtual,
   isObs,
+  isPhysical,
   isProcess,
   rebind,
   layoutText,
@@ -33,7 +35,17 @@ import {
   type Track,
   type Wire,
 } from './model'
-import { guardState, NodeIcon, openEffect, Pin, rename, Resume, tint } from './Controls'
+import {
+  DeviceChannels,
+  guardState,
+  InputPeaks,
+  NodeIcon,
+  openEffect,
+  Pin,
+  rename,
+  Resume,
+  tint,
+} from './Controls'
 import { native, send } from './bridge'
 import {
   bypass,
@@ -72,7 +84,11 @@ export function WireOptions({ wire: w }: { wire: Wire }) {
         <p className="notice aux-note">
           {nameOf(p)} · {p.buses.find((x) => x.index === w.bus)?.name}
           <small>
-            {p.bypass || s.faults[p.id] ? tr('插件已旁通，侧链暂不生效') : tr('侧链仅控制插件，不混入主路')}
+            {b.bypass
+              ? tr('混音器直通，侧链暂不生效')
+              : p.bypass || s.faults[p.id]
+                ? tr('插件已旁通，侧链暂不生效')
+                : tr('侧链仅控制插件，不混入主路')}
           </small>
         </p>
       )}
@@ -184,6 +200,11 @@ function RackPanel({ node: n }: { node: Track }) {
   return (
     <section>
       <h4>{tr('插件链与侧链绑定')}</h4>
+      {n.bypass && (
+        <div className="notice bypass-info">
+          {tr('混音器直通中。插件、声相和推子增益暂停，静音仍然有效。')}
+        </div>
+      )}
       {n.slots.map((p, i) => {
         const fault = s.faults[p.id] || localFault(p, n)
         const format = fault && !s.safe && previousFormat(n, p)
@@ -198,11 +219,15 @@ function RackPanel({ node: n }: { node: Track }) {
               >
                 <i />
               </button>
-              <strong>
+              <button
+                className="inspect-name"
+                title={nameOf(p)}
+                onClick={(e) => openEffect(n, p.id, e.currentTarget)}
+              >
                 {i + 1}. {nameOf(p)}
-              </strong>
+              </button>
               <button className="mini-button" onClick={(e) => openEffect(n, p.id, e.currentTarget)}>
-                {isNative(p) ? tr('打开窗口') : tr('详情')}
+                {isNative(p) ? tr('打开窗口') : tr('参数')}
               </button>
               <button
                 className="icon"
@@ -262,7 +287,7 @@ function RackPanel({ node: n }: { node: Track }) {
                     return (
                       <button key={w.id} onClick={(e) => menu({ kind: 'wire', id: w.id }, e.currentTarget)}>
                         {nameOf(a)} · {tapName(a, w.tap)} ·{' '}
-                        {fault || p.bypass
+                        {n.bypass || fault || p.bypass
                           ? tr('已旁通')
                           : w.tap === 'post' && a.mute
                             ? tr('已静音')
@@ -321,18 +346,65 @@ function Sends({ node: n }: { node: Track }) {
               </b>
             </span>
             <small>
-              {w.plugin
-                ? tr('插件侧链')
-                : w.tap === 'raw'
-                  ? tr('绕过插件、推子与静音')
-                  : w.tap === 'post'
-                    ? tr('跟随主输出音量与静音')
-                    : tr('不受主推子和静音影响')}
+              {n.bypass
+                ? tr('混音器直通')
+                : w.plugin
+                  ? tr('插件侧链')
+                  : w.tap === 'raw'
+                    ? tr('绕过插件、推子与静音')
+                    : w.tap === 'post'
+                      ? tr('跟随主输出音量与静音')
+                      : tr('不受主推子和静音影响')}
               {src ? ' · ' + conversion(n, b) + ' SRC' : ''}
             </small>
           </button>
         )
       })}
+    </section>
+  )
+}
+
+function HardwareFormat({ node: n, device }: { node: Track; device?: Device }) {
+  const d = device?.state !== 'offline' ? device : undefined
+  const channels = d?.channels
+  const description =
+    channels === 1 || channels === 2
+      ? channels + ' · ' + layoutText(channels)
+      : channels
+        ? tr('{0} 声道', channels)
+        : tr('未知')
+  return (
+    <section className="hardware-format">
+      <h4>
+        {tr('设备格式')} <small>{tr('Windows 共享模式')}</small>
+      </h4>
+      <div className="well">
+        <div className="setting">
+          {tr('采样率')}
+          <code>{d?.sampleRate ? d.sampleRate / 1000 + ' kHz' : tr('未知')}</code>
+        </div>
+        <div className="setting">
+          {tr('声道布局')}
+          <code>{description}</code>
+        </div>
+        {d?.active && d.streamRate && d.streamChannels && (
+          <div className="setting">
+            {tr('应用音频流')}
+            <code>
+              {d.streamRate / 1000} kHz · {layoutText(d.streamChannels)}
+            </code>
+          </div>
+        )}
+        {n.kind === 'source' && d?.active && d.streamChannels === 2 && <InputPeaks key={n.device} node={n} />}
+      </div>
+      <DeviceChannels node={n} device={d} />
+      <small>
+        {n.channelMode === 'auto'
+          ? n.kind === 'source'
+            ? tr('自动跟随设备。若麦克风仅一边有声，选择有声的一侧复制到两边。')
+            : tr('自动跟随设备。只戴一只耳机时，可选合并来听到左右两边。')
+          : modeDescription(n.channelMode)}
+      </small>
     </section>
   )
 }
@@ -476,6 +548,7 @@ function Hardware({ node: n }: { node: Track }) {
           </>
         )}
       </section>
+      {isPhysical(n.device) && <HardwareFormat node={n} device={d} />}
       <section>
         <h4>
           {tr('同设备引用')}{' '}
