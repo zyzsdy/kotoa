@@ -1,0 +1,309 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 820" width="1440" height="820">
+  <defs>
+    <style>
+      .ui { font-family: "Microsoft YaHei UI", "PingFang SC", "Segoe UI", system-ui, sans-serif; }
+      .mono { font-family: "JetBrains Mono", "Cascadia Mono", Consolas, monospace; }
+      .h1 { font-size: 20px; font-weight: 800; fill: #F2F4F8; }
+      .h2 { font-size: 13px; font-weight: 700; fill: #9AA4B5; letter-spacing: 0.6px; }
+      .card-t { font-size: 14px; font-weight: 700; fill: #F2F4F8; }
+      .sub { font-size: 11px; font-weight: 500; fill: #9AA4B5; }
+      .muted { font-size: 10.5px; font-weight: 500; fill: #69758A; }
+      .anno-t { font-size: 11.5px; font-weight: 700; fill: #E2E8F0; }
+      .anno-s { font-size: 10.5px; fill: #94A3B8; }
+    </style>
+    <linearGradient id="meterGrad2" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0%" stop-color="#16A34A" />
+      <stop offset="65%" stop-color="#22C55E" />
+      <stop offset="84%" stop-color="#EAB308" />
+      <stop offset="100%" stop-color="#EF4444" />
+    </linearGradient>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#04060A" flood-opacity="0.45" />
+    </filter>
+  </defs>
+
+  <rect width="1440" height="820" rx="12" fill="#0F1115" />
+
+  <!-- Title Banner -->
+  <rect x="0" y="0" width="1440" height="64" fill="#151921" />
+  <line x1="0" y1="64" x2="1440" y2="64" stroke="#252C3A" stroke-width="1" />
+  <text x="32" y="34" class="ui h1">Kotoa 核心组件解剖与连线 / 侧链 / 取点交互规范</text>
+  <text x="32" y="52" class="ui sub">均衡混音器卡片结构 · 多引用设备标识 · 四类连线视觉编码 · 取点切换与多侧链总线选择</text>
+
+  <!-- ===================================================================== -->
+  <!-- LEFT HALF: MIXER CARD ANATOMY (x=32..710)                             -->
+  <!-- ===================================================================== -->
+  <text x="32" y="96" class="ui h2">01 · 混音器均衡卡片解剖（宽 248px · 顶入底出 · 左接侧链 · 右拉分接点）</text>
+
+  <!-- Magnified Mixer Card centered around x=230..478, y=148..508 -->
+  <g filter="url(#sh)">
+    <rect x="230" y="148" width="248" height="356" rx="18" fill="#171B22" stroke="#38BDF8" stroke-opacity="0.65" stroke-width="1.6" />
+    <rect x="230" y="148" width="248" height="6" rx="3" fill="#A78BFA" />
+    <!-- Top Input Port -->
+    <circle cx="354" cy="148" r="8" fill="#0F1115" stroke="#A78BFA" stroke-width="2.8" />
+
+    <!-- Header -->
+    <text x="246" y="178" class="ui" font-size="16" font-weight="700" fill="#F2F4F8">音乐</text>
+    <rect x="292" y="162" width="96" height="22" rx="11" fill="#27203B" />
+    <text x="340" y="177" text-anchor="middle" class="mono" font-size="10.5" fill="#DDD6FE">44.1k · 立体声</text>
+    <text x="444" y="178" text-anchor="middle" class="ui" font-size="14" fill="#FBBF24">★</text>
+    <text x="464" y="178" text-anchor="middle" class="ui" font-size="13" fill="#8C97AB">▾</text>
+
+    <!-- Inline Plugin Rack -->
+    <rect x="242" y="196" width="224" height="128" rx="11" fill="#11141A" stroke="#222938" stroke-width="1" />
+    <!-- Pre-FX Tap Row -->
+    <text x="252" y="213" class="ui" font-size="10" fill="#6D7A91">输入直通 (Pre-FX)</text>
+    <circle cx="478" cy="210" r="6" fill="#0F1115" stroke="#2DD4BF" stroke-width="2.2" />
+
+    <!-- Plugin 1: EQ (Active) -->
+    <rect x="248" y="220" width="212" height="30" rx="7" fill="#1B2230" />
+    <text x="256" y="239" class="ui" font-size="11" fill="#525D73">⋮⋮</text>
+    <circle cx="272" cy="235" r="4.5" fill="#22C55E" />
+    <text x="284" y="239" class="ui" font-size="12" font-weight="600" fill="#F2F4F8">1. Pro-Q3 均衡</text>
+    <text x="452" y="239" text-anchor="end" class="ui" font-size="10" fill="#6D7A91">↗</text>
+    <!-- Mid-FX Tap dot after Plugin 1 -->
+    <circle cx="478" cy="235" r="5" fill="#102928" stroke="#2DD4BF" stroke-width="1.8" />
+
+    <!-- Plugin 2: Compressor (With Sidechain Active) -->
+    <rect x="248" y="256" width="212" height="32" rx="7" fill="#231E31" stroke="#F59E0B" stroke-width="1.3" />
+    <text x="256" y="276" class="ui" font-size="11" fill="#69758A">⋮⋮</text>
+    <circle cx="272" cy="272" r="4.5" fill="#22C55E" />
+    <text x="284" y="276" class="ui" font-size="12" font-weight="600" fill="#F2F4F8">2. Pro-C2 压缩</text>
+    <rect x="406" y="263" width="46" height="18" rx="9" fill="#3B290E" />
+    <text x="429" y="276" text-anchor="middle" class="ui" font-size="9.5" font-weight="700" fill="#FCD34D">SC 活跃</text>
+    <!-- Left Sidechain Input Port -->
+    <circle cx="230" cy="272" r="7" fill="#2A1F0E" stroke="#F59E0B" stroke-width="2.6" />
+
+    <!-- Add Plugin Button -->
+    <text x="354" y="311" text-anchor="middle" class="ui" font-size="11.5" font-weight="600" fill="#818CF8">+ 添加 VST3 插件</text>
+
+    <!-- Tactile Fader + Meter + Mute Zone -->
+    <!-- Vertical Fader -->
+    <rect x="246" y="338" width="44" height="142" rx="11" fill="#101319" stroke="#222938" stroke-width="1" />
+    <rect x="265" y="350" width="6" height="118" rx="3" fill="#252E3F" />
+    <rect x="265" y="402" width="6" height="66" rx="3" fill="#A78BFA" />
+    <rect x="252" y="394" width="32" height="18" rx="6" fill="#E6ECF5" />
+    <line x1="259" y1="403" x2="277" y2="403" stroke="#0F1115" stroke-width="2" stroke-linecap="round" />
+
+    <!-- Dual Stereo Meter -->
+    <rect x="300" y="338" width="22" height="142" rx="7" fill="#101319" />
+    <rect x="304" y="378" width="6" height="98" rx="2.5" fill="url(#meterGrad2)" />
+    <rect x="312" y="384" width="6" height="92" rx="2.5" fill="url(#meterGrad2)" />
+    <!-- Peak hold line -->
+    <rect x="304" y="366" width="6" height="3" rx="1" fill="#EAB308" />
+    <rect x="312" y="370" width="6" height="3" rx="1" fill="#EAB308" />
+
+    <!-- dB & Big Mute Button -->
+    <text x="336" y="360" class="ui muted">主输出音量</text>
+    <text x="336" y="386" class="mono" font-size="20" font-weight="700" fill="#F2F4F8">-8.5 dB</text>
+    <text x="336" y="404" class="ui muted">双击推子归零 0.0 dB</text>
+
+    <!-- Big Mute Button (Shown in Active Muted Preview below / Unmuted here) -->
+    <rect x="336" y="424" width="128" height="52" rx="12" fill="#3B181E" stroke="#EF4444" stroke-width="1.6" />
+    <text x="400" y="455" text-anchor="middle" class="ui" font-size="14" font-weight="800" fill="#FCA5A5">已静音 (MUTE)</text>
+
+    <!-- Pre-Fader Tap dot -->
+    <circle cx="478" cy="356" r="5" fill="#102928" stroke="#2DD4BF" stroke-width="1.8" />
+
+    <!-- Bottom Output Port -->
+    <circle cx="354" cy="504" r="8" fill="#0F1115" stroke="#A78BFA" stroke-width="2.8" />
+  </g>
+
+  <!-- Callout Lines & Labels around Mixer Card -->
+  <g stroke="#475569" stroke-width="1.2" fill="none">
+    <!-- Top Input -->
+    <path d="M354 138 L354 120 L488 120" />
+    <!-- Left Sidechain -->
+    <path d="M220 272 L182 272" stroke="#F59E0B" />
+    <!-- Left Fader -->
+    <path d="M226 403 L182 403" />
+    <!-- Right Format Pill & Pin -->
+    <path d="M482 173 L516 173" />
+    <!-- Right Mid-Chain Tap -->
+    <path d="M486 210 L516 210" stroke="#2DD4BF" />
+    <path d="M486 356 L516 356" stroke="#2DD4BF" />
+    <!-- Right Mute -->
+    <path d="M482 450 L516 450" stroke="#EF4444" />
+    <!-- Bottom Output -->
+    <path d="M354 514 L354 534 L488 534" />
+  </g>
+
+  <!-- Callout Texts -->
+  <text x="494" y="124" class="ui anno-t">顶部主输入端口</text>
+  <text x="494" y="139" class="ui anno-s">支持多路来源/上游混音器求和汇入</text>
+
+  <text x="176" y="266" text-anchor="end" class="ui anno-t" fill="#FCD34D">左侧侧链插孔</text>
+  <text x="176" y="282" text-anchor="end" class="ui anno-s">仅支持辅助输入的插件显示</text>
+  <text x="176" y="297" text-anchor="end" class="ui anno-s">重排插件时按实例ID跟随</text>
+
+  <text x="176" y="399" text-anchor="end" class="ui anno-t">大推子 + 立体声电平</text>
+  <text x="176" y="415" text-anchor="end" class="ui anno-s">宽触控热区，支持滚轮微调</text>
+  <text x="176" y="430" text-anchor="end" class="ui anno-s">与峰值保持线 (Peak Hold)</text>
+
+  <text x="522" y="170" class="ui anno-t">格式胶囊 &amp; 固定星标</text>
+  <text x="522" y="185" class="ui anno-s">★ 固定到「直播精简控台」</text>
+
+  <text x="522" y="210" class="ui anno-t" fill="#5EEAD4">插件前/间分接点</text>
+  <text x="522" y="226" class="ui anno-s">悬停出现，可直接拖出支线</text>
+  <text x="522" y="241" class="ui anno-s">（如耳机听未经压缩的音乐）</text>
+
+  <text x="522" y="356" class="ui anno-t" fill="#5EEAD4">推子前分接点 (Pre-Fader)</text>
+  <text x="522" y="372" class="ui anno-s">主输出静音时仍可触发侧链</text>
+
+  <text x="522" y="448" class="ui anno-t" fill="#FCA5A5">高对比大静音键</text>
+  <text x="522" y="464" class="ui anno-s">余光即可识别红色静音态</text>
+
+  <text x="494" y="534" class="ui anno-t">底部主输出端口（默认推子后）</text>
+  <text x="494" y="549" class="ui anno-s">一对多自由分流，无需连线独立音量</text>
+
+  <!-- Bottom-Left: Multi-Reference Source & Destination Clarity -->
+  <text x="32" y="606" class="ui h2">02 · 同一设备多引用 &amp; 系统端点方向消歧</text>
+
+  <!-- Multi-ref Source Card -->
+  <rect x="32" y="624" width="318" height="156" rx="14" fill="#171B22" stroke="#2C3546" stroke-width="1.2" />
+  <rect x="32" y="624" width="318" height="4" rx="2" fill="#38BDF8" />
+  <text x="48" y="652" class="ui card-t">USB 麦克风</text>
+  <rect x="134" y="637" width="70" height="20" rx="10" fill="#182B40" stroke="#38BDF8" stroke-opacity="0.5" stroke-width="1" />
+  <text x="169" y="651" text-anchor="middle" class="ui" font-size="10" font-weight="700" fill="#7DD3FC">🔗 引用 ×2</text>
+  <text x="48" y="672" class="ui sub">来自硬件输入 · Shure MV7 (48 kHz)</text>
+  <rect x="48" y="686" width="286" height="42" rx="8" fill="#11141A" />
+  <text x="60" y="704" class="ui" font-size="11" fill="#CBD5E1">允许在画布多处放置同一设备的引用卡，</text>
+  <text x="60" y="720" class="ui" font-size="11" fill="#94A3B8">消除跨屏长连线；点击徽章可定位全部副本。</text>
+  <text x="48" y="756" class="ui muted">删除画布引用不会卸载系统设备，仅移除当前节点</text>
+  <circle cx="191" cy="780" r="6" fill="#0F1115" stroke="#38BDF8" stroke-width="2.4" />
+
+  <!-- Destination Card Direction Clarity -->
+  <rect x="370" y="624" width="328" height="156" rx="14" fill="#171B22" stroke="#2C3546" stroke-width="1.2" />
+  <circle cx="534" cy="624" r="6" fill="#0F1115" stroke="#FB7185" stroke-width="2.4" />
+  <text x="386" y="652" class="ui card-t">OBS 直播间</text>
+  <rect x="486" y="637" width="128" height="20" rx="10" fill="#2A1A23" />
+  <text x="550" y="651" text-anchor="middle" class="ui" font-size="10" font-weight="600" fill="#FDA4AF">Windows 麦克风 · Mic 1</text>
+  <text x="386" y="674" class="ui sub">操作提示：在 OBS 中将麦克风选为「Kotoa Mic 1」</text>
+  <rect x="386" y="688" width="296" height="36" rx="8" fill="#11141A" />
+  <circle cx="402" cy="706" r="4" fill="#22C55E" />
+  <text x="414" y="710" class="ui" font-size="11" fill="#86EFAC">OBS 正在录音 · 已接收 48 kHz 立体声</text>
+  <rect x="386" y="736" width="106" height="28" rx="7" fill="#1E283A" stroke="#38BDF8" stroke-opacity="0.5" stroke-width="1" />
+  <text x="439" y="754" text-anchor="middle" class="ui" font-size="11.5" font-weight="600" fill="#7DD3FC">◎ 逆向溯源</text>
+  <rect x="502" y="736" width="104" height="28" rx="7" fill="#212836" />
+  <text x="554" y="754" text-anchor="middle" class="ui" font-size="11.5" font-weight="600" fill="#CBD5E1">🔊 发送测试音</text>
+
+  <!-- Vertical Divider -->
+  <line x1="726" y1="84" x2="726" y2="796" stroke="#222936" stroke-width="1" />
+
+  <!-- ===================================================================== -->
+  <!-- RIGHT HALF: CABLE VISUAL GRAMMAR & POPOVERS (x=754..1408)             -->
+  <!-- ===================================================================== -->
+  <text x="754" y="96" class="ui h2">03 · 四类连线视觉编码（纯路由与取点，无冗余线增益旋钮）</text>
+
+  <rect x="754" y="114" width="654" height="252" rx="14" fill="#151921" stroke="#252D3D" stroke-width="1.2" />
+
+  <!-- Row 1: Main Post-Fader -->
+  <text x="776" y="146" class="ui card-t">1. 主路连线（默认推子后）</text>
+  <text x="776" y="164" class="ui muted">实线 2.6px · 继承上游混音器识别色</text>
+  <path d="M1040 150 C1120 150, 1140 150, 1370 150" fill="none" stroke="#38BDF8" stroke-width="3" stroke-linecap="round" />
+  <circle cx="1040" cy="150" r="5" fill="#0F1115" stroke="#38BDF8" stroke-width="2.2" />
+  <circle cx="1370" cy="150" r="5" fill="#0F1115" stroke="#38BDF8" stroke-width="2.2" />
+
+  <line x1="776" y1="180" x2="1386" y2="180" stroke="#222936" stroke-width="1" />
+
+  <!-- Row 2: Mid-Chain / Pre-Fader Tap -->
+  <text x="776" y="208" class="ui card-t">2. 插件间 / 推子前取点支线</text>
+  <text x="776" y="226" class="ui muted">青绿实线 #2DD4BF + 取点名称胶囊</text>
+  <path d="M1040 212 C1120 212, 1140 212, 1370 212" fill="none" stroke="#2DD4BF" stroke-width="2.8" stroke-linecap="round" />
+  <circle cx="1040" cy="212" r="5" fill="#102928" stroke="#2DD4BF" stroke-width="2.2" />
+  <circle cx="1370" cy="212" r="5" fill="#0F1115" stroke="#2DD4BF" stroke-width="2.2" />
+  <rect x="1172" y="201" width="66" height="22" rx="11" fill="#102928" stroke="#2DD4BF" stroke-width="1.1" />
+  <text x="1205" y="216" text-anchor="middle" class="ui" font-size="10.5" font-weight="600" fill="#99F6E4">压缩器前</text>
+
+  <line x1="776" y1="242" x2="1386" y2="242" stroke="#222936" stroke-width="1" />
+
+  <!-- Row 3: Sidechain Aux Cable -->
+  <text x="776" y="270" class="ui card-t">3. 插件侧链辅助连线</text>
+  <text x="776" y="288" class="ui muted">琥珀虚线 #F59E0B (6 4) · 仅入插件侧链口</text>
+  <path d="M1040 274 C1120 274, 1140 274, 1370 274" fill="none" stroke="#F59E0B" stroke-width="2.8" stroke-dasharray="6 4" stroke-linecap="round" />
+  <circle cx="1040" cy="274" r="5" fill="#0F1115" stroke="#F59E0B" stroke-width="2.2" />
+  <circle cx="1370" cy="274" r="6" fill="#2A1F0E" stroke="#F59E0B" stroke-width="2.4" />
+  <rect x="1166" y="263" width="78" height="22" rx="11" fill="#2A1F0E" stroke="#F59E0B" stroke-width="1.1" />
+  <text x="1205" y="278" text-anchor="middle" class="ui" font-size="10.5" font-weight="700" fill="#FCD34D">侧链 · Aux 1</text>
+
+  <line x1="776" y1="304" x2="1386" y2="304" stroke="#222936" stroke-width="1" />
+
+  <!-- Row 4: Cross-Sample-Rate SRC Cable -->
+  <text x="776" y="332" class="ui card-t">4. 跨采样率自动重采样 (SRC)</text>
+  <text x="776" y="350" class="ui muted">自动挂接有状态重采样器，胶囊标明速率</text>
+  <path d="M1040 336 C1120 336, 1140 336, 1370 336" fill="none" stroke="#A78BFA" stroke-width="2.8" stroke-linecap="round" />
+  <circle cx="1040" cy="336" r="5" fill="#0F1115" stroke="#A78BFA" stroke-width="2.2" />
+  <circle cx="1370" cy="336" r="5" fill="#0F1115" stroke="#A78BFA" stroke-width="2.2" />
+  <rect x="1156" y="325" width="98" height="22" rx="11" fill="#211B33" stroke="#A78BFA" stroke-width="1.1" />
+  <text x="1205" y="339.5" text-anchor="middle" class="mono" font-size="10" font-weight="600" fill="#DDD6FE">44.1→48k SRC</text>
+
+  <!-- Section 04: Interactive Popovers -->
+  <text x="754" y="406" class="ui h2">04 · 连线取点浮窗 &amp; 多侧链总线选择弹窗</text>
+
+  <!-- Popover A: Click Cable to Change Tap Point -->
+  <g filter="url(#sh)">
+    <rect x="754" y="424" width="316" height="356" rx="14" fill="#171C25" stroke="#2DD4BF" stroke-opacity="0.55" stroke-width="1.3" />
+    <text x="772" y="452" class="ui card-t">连线取点切换浮窗</text>
+    <text x="772" y="470" class="ui muted">点击画布上任意连线弹出，随时切换取点</text>
+    <line x1="772" y1="484" x2="1052" y2="484" stroke="#252D3D" stroke-width="1" />
+
+    <text x="772" y="504" class="ui" font-size="11" font-weight="600" fill="#9AA4B5">音乐 → 耳机监听（当前取点）</text>
+
+    <!-- Option 1: Pre-FX -->
+    <rect x="772" y="516" width="280" height="40" rx="8" fill="#131720" stroke="#252D3D" stroke-width="1" />
+    <circle cx="790" cy="536" r="6" fill="none" stroke="#64748B" stroke-width="1.6" />
+    <text x="806" y="534" class="ui" font-size="12" font-weight="600" fill="#CBD5E1">输入直通 (Pre-FX)</text>
+    <text x="806" y="549" class="ui" font-size="10" fill="#69758A">绕过全部插件与主推子</text>
+
+    <!-- Option 2: After Plugin 1 (SELECTED) -->
+    <rect x="772" y="564" width="280" height="44" rx="8" fill="#102928" stroke="#2DD4BF" stroke-width="1.4" />
+    <circle cx="790" cy="586" r="6" fill="#2DD4BF" />
+    <circle cx="790" cy="586" r="2.5" fill="#0F1115" />
+    <text x="806" y="583" class="ui" font-size="12" font-weight="700" fill="#CCFBF1">1. Pro-Q3 均衡之后（压缩器前）</text>
+    <text x="806" y="599" class="ui" font-size="10" fill="#5EEAD4">保留均衡调节，避开压缩闪避压低</text>
+
+    <!-- Option 3: Pre-Fader -->
+    <rect x="772" y="616" width="280" height="40" rx="8" fill="#131720" stroke="#252D3D" stroke-width="1" />
+    <circle cx="790" cy="636" r="6" fill="none" stroke="#64748B" stroke-width="1.6" />
+    <text x="806" y="634" class="ui" font-size="12" font-weight="600" fill="#CBD5E1">推子前 (Pre-Fader)</text>
+    <text x="806" y="649" class="ui" font-size="10" fill="#69758A">经过全部插件，不受主推子与静音影响</text>
+
+    <!-- Option 4: Post-Fader -->
+    <rect x="772" y="664" width="280" height="40" rx="8" fill="#131720" stroke="#252D3D" stroke-width="1" />
+    <circle cx="790" cy="684" r="6" fill="none" stroke="#64748B" stroke-width="1.6" />
+    <text x="806" y="682" class="ui" font-size="12" font-weight="600" fill="#CBD5E1">推子后 (Post-Fader · 默认)</text>
+    <text x="806" y="697" class="ui" font-size="10" fill="#69758A">跟随混音器最终输出音量与静音状态</text>
+
+    <!-- Disconnect Button -->
+    <rect x="772" y="724" width="280" height="36" rx="8" fill="#2A171C" stroke="#7F1D1D" stroke-width="1" />
+    <text x="912" y="747" text-anchor="middle" class="ui" font-size="12" font-weight="700" fill="#FCA5A5">断开此连线 (Delete)</text>
+  </g>
+
+  <!-- Popover B: Multi-Aux Sidechain Bus Picker + Lifecycle Rules -->
+  <g filter="url(#sh)">
+    <rect x="1092" y="424" width="316" height="356" rx="14" fill="#171C25" stroke="#F59E0B" stroke-opacity="0.55" stroke-width="1.3" />
+    <text x="1110" y="452" class="ui card-t">多辅助总线侧链选择</text>
+    <text x="1110" y="470" class="ui muted">拖线落至含多路辅助输入的插件时弹出</text>
+    <line x1="1110" y1="484" x2="1390" y2="484" stroke="#252D3D" stroke-width="1" />
+
+    <text x="1110" y="504" class="ui" font-size="11" font-weight="600" fill="#FCD34D">目标插件：Pro-MB 多段动态 (VST3)</text>
+
+    <!-- Aux Bus 1 -->
+    <rect x="1110" y="518" width="280" height="44" rx="8" fill="#281F10" stroke="#F59E0B" stroke-width="1.3" />
+    <text x="1124" y="537" class="ui" font-size="12" font-weight="700" fill="#FEF3C7">Aux Bus 1 · External Sidechain</text>
+    <text x="1124" y="553" class="mono" font-size="10" fill="#FBBF24">立体声 · 空闲（点击接入）</text>
+
+    <!-- Aux Bus 2 -->
+    <rect x="1110" y="570" width="280" height="44" rx="8" fill="#131720" stroke="#252D3D" stroke-width="1" />
+    <text x="1124" y="589" class="ui" font-size="12" font-weight="600" fill="#CBD5E1">Aux Bus 2 · Key Input 2</text>
+    <text x="1124" y="605" class="mono" font-size="10" fill="#69758A">单声道 · 空闲</text>
+
+    <!-- Sidechain Lifecycle Rules Box -->
+    <rect x="1110" y="632" width="280" height="128" rx="10" fill="#11141A" stroke="#232B3A" stroke-width="1" />
+    <text x="1124" y="654" class="ui" font-size="11.5" font-weight="700" fill="#E2E8F0">侧链生命周期保护规则</text>
+    <text x="1124" y="676" class="ui" font-size="11" fill="#94A3B8">• 插件拖拽重排：按实例 ID 自动跟随</text>
+    <text x="1124" y="698" class="ui" font-size="11" fill="#94A3B8">• 插件旁通关闭：连线保留但变灰提示</text>
+    <text x="1124" y="720" class="ui" font-size="11" fill="#94A3B8">• 插件被删除：断开侧链并触发可撤销吐司</text>
+    <text x="1124" y="742" class="ui" font-size="11" fill="#94A3B8">• 声道不兼容：自动转换或标黄提示协商失败</text>
+  </g>
+</svg>

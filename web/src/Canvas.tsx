@@ -1,0 +1,501 @@
+import { tr } from './i18n'
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
+import { Focus, Maximize2, Minus, Plus, Radio, ScanLine, X } from 'lucide-react'
+import { bounds, align, cable, curve, magnet, midX, midY, output, size } from './geometry'
+import {
+  nameOf,
+  conversion,
+  feedbackPath,
+  hasSrc,
+  impact,
+  nodeOf,
+  tapName,
+  trace,
+  uid,
+  type Point,
+  type Scene,
+  type Tap,
+  type Track,
+  type Wire,
+} from './model'
+import {
+  close,
+  connect,
+  edit,
+  exitHighlight,
+  fit,
+  locked,
+  menu,
+  read,
+  select,
+  useStudio,
+  useTemplate,
+} from './studio'
+import { EndpointCard, guardState, tint } from './Controls'
+import { Jacks, Mixer, type StartCable } from './Rack'
+
+type View = Point & { z: number }
+type Drag = { origin: Point; id: number } & (
+  | { type: 'pan'; view: View }
+  | { type: 'move'; base: Track; nodes: Track[]; dx: number; dy: number; gx?: number; gy?: number }
+  | { type: 'box'; end: Point; append: string[] }
+  | {
+      type: 'link'
+      node: Track
+      tap: Tap
+      end: Point
+      near: ReturnType<typeof magnet>
+      loop: string[] | null
+    }
+)
+const point = (e: { clientX: number; clientY: number }) => ({ x: e.clientX, y: e.clientY })
+const box = (a: Point, b: Point) => ({
+  left: Math.min(a.x, b.x),
+  top: Math.min(a.y, b.y),
+  width: Math.abs(b.x - a.x),
+  height: Math.abs(b.y - a.y),
+})
+// Plain cables are painted first, so a crossing line cannot obscure the
+// interactive takeoff, sample-rate or sidechain badge of another send.
+function paintOrder(scene: Scene) {
+  const plain: Wire[] = []
+  const labelled: Wire[] = []
+  for (const w of scene.wires) {
+    const source = nodeOf(scene, w.from)
+    const src = source.kind === 'mixer' && hasSrc(source, nodeOf(scene, w.to))
+    if (w.plugin || w.tap !== 'post' || src) labelled.push(w)
+    else plain.push(w)
+  }
+  return plain.concat(labelled)
+}
+function WirePath({ scene, w, dim, on }: { scene: Scene; w: Wire; dim: boolean; on: boolean }) {
+  const s = useStudio()
+  const a = nodeOf(scene, w.from),
+    b = nodeOf(scene, w.to)
+  const route = cable(scene, w)
+  const src = hasSrc(a, b)
+  const plugin = b.slots.find((p) => p.id === w.plugin)
+  const inactive = w.plugin && (plugin?.bypass || s.faults[w.plugin])
+  const color = inactive ? '#687387' : w.plugin ? '#F59E0B' : w.tap !== 'post' ? '#2DD4BF' : a.color
+  const tag = w.plugin
+    ? inactive
+      ? tr('侧链暂停')
+      : plugin && plugin.buses.length > 1
+        ? tr('侧链 · Aux ') + w.bus
+        : tr('侧链输入')
+    : w.tap !== 'post'
+      ? tapName(a, w.tap) + (src ? ' · SRC' : '')
+      : src && a.kind === 'mixer'
+        ? conversion(a, b)
+        : ''
+  const open = (e: React.MouseEvent) => {
+    e.stopPropagation()
+    select([], w.id)
+    menu({ kind: 'wire', id: w.id }, point(e))
+  }
+  const width = Array.from(tag).reduce((w, c) => w + (c.charCodeAt(0) > 255 ? 10.5 : 5.9), 16)
+  return (
+    <g
+      className={'cable ' + (dim ? 'dim ' : '') + (on ? 'glow ' : '') + (s.wire === w.id ? 'selected' : '')}
+      data-wire={w.id}
+      style={tint(color)}
+      onClick={open}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        open(e)
+      }}
+    >
+      <title>
+        {nameOf(a)} → {nameOf(b)} · {tapName(a, w.tap)}
+        {w.plugin ? tr(' · 侧链') : ''}
+        {src ? ' · ' + conversion(a, b) : ''}
+      </title>
+      <path className="wire-hit" d={route.d} />
+      <path className="wire" d={route.d} strokeDasharray={w.plugin ? '6 4' : undefined} />
+      {tag && (
+        <g className="wire-badge" transform={`translate(${route.x},${route.y})`}>
+          <rect x={-width / 2} y={-10} width={width} height="20" rx="10" />
+          <text textAnchor="middle" y="3.5">
+            {tag}
+          </text>
+        </g>
+      )}
+    </g>
+  )
+}
+function Empty() {
+  return (
+    <div className="empty-canvas">
+      <Radio size={28} />
+      <h2>{tr('搭建第一条音频路由')}</h2>
+      <p>{tr('从常用模板开始，或从空白画布添加来源。')}</p>
+      <div>
+        <button onClick={() => useTemplate(true)}>{tr('带连麦直播')}</button>
+        <button onClick={() => useTemplate(false)}>{tr('单人游戏直播')}</button>
+      </div>
+      <button className="primary" onClick={(e) => menu({ kind: 'add' }, e.currentTarget)}>
+        <Plus size={15} />
+        {tr('添加第一个来源')}
+      </button>
+    </div>
+  )
+}
+
+function TraceBar({ scene, target }: { scene: Scene; target: string }) {
+  const s = useStudio()
+  const dest = nodeOf(scene, target)
+  const unavailable = new Set(
+    scene.nodes.filter((n) => guardState(s, n) !== 'online' && n.device).map((n) => n.device),
+  )
+  const info = trace(scene, target, s.faults, unavailable)
+  const outputs = s.impact ? impact(scene, s.impact).nodes : null
+  const label = s.panic
+    ? tr('总静音中')
+    : info.heard.length
+      ? tr('{0} 个来源（{1}）', info.heard.length, info.heard.map(nameOf).join(tr('、')))
+      : tr('当前无可听来源')
+  const routes = info.sources.map((n) => nameOf(n)).join(tr('、'))
+  return (
+    <div className={'trace-bar ' + (info.echo ? 'echo' : '')}>
+      <ScanLine size={17} />
+      {outputs ? (
+        <span>
+          {tr('受影响的目的地')}　
+          {scene.nodes
+            .filter((n) => outputs.has(n.id) && n.kind === 'destination')
+            .map((n) => nameOf(n))
+            .join(tr('、')) || tr('无')}
+        </span>
+      ) : (
+        <span title={tr('主路来源　') + routes}>
+          <b>{tr('正在溯源「{0}」', dest ? nameOf(dest) : '')}</b> · {label}
+          {dest?.returnDevice && (info.echo ? tr('　⚠ 连麦声音正流向会议麦克风') : tr('　✓ 未混入连麦回传'))}
+        </span>
+      )}
+      <button onClick={exitHighlight}>
+        {outputs ? tr('退出高亮') : tr('退出溯源')}
+        <X size={12} />
+      </button>
+    </div>
+  )
+}
+
+export function Canvas() {
+  const s = useStudio()
+  const container = useRef<HTMLDivElement>(null)
+  const [view, setView] = useState<View>({ x: 0, y: 0, z: 1 })
+  const [drag, setDrag] = useState<Drag>()
+  const interacting = useRef(false)
+  useLayoutEffect(() => {
+    interacting.current = !!drag
+  }, [drag])
+  const [space, setSpace] = useState(false)
+  const [alt, setAlt] = useState(false)
+  const [hover, setHover] = useState('')
+  const scene: Scene =
+    drag?.type === 'move'
+      ? {
+          ...s.scene,
+          nodes: s.scene.nodes.map((n) =>
+            drag.nodes.some((a) => a.id === n.id) ? { ...n, x: n.x + drag.dx, y: n.y + drag.dy } : n,
+          ),
+        }
+      : s.scene
+  const target = (alt && hover) || s.trace
+  const highlight = target ? trace(scene, target, s.faults) : s.impact ? impact(scene, s.impact) : null
+  const red = (drag?.type === 'link' && drag.loop) || s.bad
+  const disabled = locked(s)
+  const project = (p: Point): Point => {
+    const r = container.current!.getBoundingClientRect()
+    return { x: (p.x - r.x - view.x) / view.z, y: (p.y - r.y - view.y) / view.z }
+  }
+  const center = (zoom?: number, focus?: string) => {
+    const el = container.current!
+    const nodes = read().scene.nodes
+    const b = bounds(nodes)
+    const z = zoom ?? Math.min(1.2, Math.max(0.5, Math.min(el.clientWidth / b.w, el.clientHeight / b.h)))
+    const n = focus && nodes.find((n) => n.id === focus)
+    setView({
+      z,
+      x: Math.round(el.clientWidth / 2 - (n ? midX(n) : b.left + b.w / 2) * z),
+      y: Math.round(el.clientHeight / 2 - (n ? midY(n) : b.top + b.h / 2) * z),
+    })
+  }
+  useLayoutEffect(() => {
+    const el = container.current!
+    const observer = new ResizeObserver(() => {
+      if (!interacting.current) center()
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+  useLayoutEffect(() => {
+    center(s.focus ? Math.max(0.9, view.z) : undefined, s.focus)
+  }, [s.fit])
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if ((e.target as Element)?.matches('input,select,textarea,[contenteditable]')) return
+      if (e.code === 'Space' && !(e.target as Element)?.matches('button')) {
+        e.preventDefault()
+        setSpace(e.type === 'keydown')
+      }
+      if (e.key === 'Alt') setAlt(e.type === 'keydown')
+      if (e.key === 'Escape') setDrag(undefined)
+    }
+    const clear = () => {
+      setSpace(false)
+      setAlt(false)
+      setDrag(undefined)
+    }
+    window.addEventListener('keydown', key)
+    window.addEventListener('keyup', key)
+    window.addEventListener('blur', clear)
+    return () => {
+      window.removeEventListener('keydown', key)
+      window.removeEventListener('keyup', key)
+      window.removeEventListener('blur', clear)
+    }
+  }, [])
+  useEffect(() => {
+    if (disabled) setDrag(undefined)
+  }, [disabled])
+  const zoomAt = (ratio: number, client?: Point) => {
+    const r = container.current!.getBoundingClientRect()
+    const x = client ? client.x - r.x : r.width / 2,
+      y = client ? client.y - r.y : r.height / 2
+    setView((v) => {
+      const z = Math.max(0.5, Math.min(1.5, v.z * ratio))
+      return { z, x: x - ((x - v.x) * z) / v.z, y: y - ((y - v.y) * z) / v.z }
+    })
+  }
+  const capture = (e: PointerEvent) => {
+    container.current!.setPointerCapture(e.pointerId)
+    e.preventDefault()
+  }
+  const start: StartCable = (e, n, tap) => {
+    if (disabled || e.button !== 0) return
+    e.stopPropagation()
+    capture(e)
+    const origin = output(n, tap)
+    setDrag({ type: 'link', origin, id: e.pointerId, node: n, tap, end: origin, near: null, loop: null })
+  }
+  const down = (e: PointerEvent) => {
+    if (e.button !== 0 && e.button !== 1) return
+    const el = e.target as Element
+    if (e.button === 1 || space) {
+      capture(e)
+      setDrag({ type: 'pan', origin: point(e), id: e.pointerId, view })
+      return
+    }
+    if (el.closest('button,input,select,[role=slider],.cable,.empty-canvas,.trace-bar,.zoom')) return
+    close()
+    const id = el.closest<HTMLElement>('[data-node]')?.dataset.node
+    const origin = project(point(e))
+    if (id) {
+      const append = e.ctrlKey || e.shiftKey
+      const selected = append
+        ? s.selected.includes(id)
+          ? s.selected.filter((k) => k !== id)
+          : [...s.selected, id]
+        : s.selected.includes(id)
+          ? s.selected
+          : [id]
+      select(selected)
+      if (disabled || !selected.includes(id)) return
+      el.setPointerCapture(e.pointerId)
+      setDrag({
+        type: 'move',
+        origin,
+        id: e.pointerId,
+        base: nodeOf(scene, id),
+        nodes: scene.nodes.filter((n) => selected.includes(n.id)),
+        dx: 0,
+        dy: 0,
+      })
+    } else {
+      capture(e)
+      const append = e.ctrlKey || e.shiftKey ? s.selected : []
+      select(append)
+      setDrag({ type: 'box', origin, id: e.pointerId, end: origin, append })
+    }
+  }
+  const move = (e: PointerEvent) => {
+    if (!drag || drag.id !== e.pointerId) return
+    const { origin } = drag,
+      p = project(point(e))
+    if (drag.type === 'pan')
+      setView({ ...view, x: drag.view.x + e.clientX - origin.x, y: drag.view.y + e.clientY - origin.y })
+    if (drag.type === 'box') {
+      const a = box(origin, p)
+      const hits = scene.nodes.filter(
+        (n) =>
+          n.x < a.left + a.width &&
+          n.x + size(n).w > a.left &&
+          n.y < a.top + a.height &&
+          n.y + size(n).h > a.top,
+      )
+      select([...new Set([...drag.append, ...hits.map((n) => n.id)])])
+      setDrag({ ...drag, end: p })
+    }
+    if (drag.type === 'move') {
+      const n = drag.base
+      if (Math.hypot(p.x - origin.x, p.y - origin.y) < 3 && !drag.dx && !drag.dy) return
+      const pos = align(
+        n,
+        scene.nodes.filter((m) => !s.selected.includes(m.id)),
+        n.x + p.x - origin.x,
+        n.y + p.y - origin.y,
+        view.z,
+      )
+      setDrag({ ...drag, dx: pos.x - n.x, dy: pos.y - n.y, gx: pos.gx, gy: pos.gy })
+    }
+    if (drag.type === 'link') {
+      const near = magnet(scene, p, view.z)
+      const loop = near ? feedbackPath(scene, drag.node.id, near.node.id) : null
+      setDrag({ ...drag, near, loop, end: near?.point ?? p })
+    }
+  }
+  const up = (e: PointerEvent) => {
+    if (!drag || drag.id !== e.pointerId) return
+    if (drag.type === 'move' && (drag.dx || drag.dy)) {
+      edit((next) =>
+        drag.nodes.forEach((n) => Object.assign(nodeOf(next, n.id), { x: n.x + drag.dx, y: n.y + drag.dy })),
+      )
+    }
+    if (drag.type === 'link') {
+      const near = magnet(scene, project(point(e)), view.z)
+      if (near)
+        connect(
+          { id: uid(), from: drag.node.id, to: near.node.id, tap: drag.tap, plugin: near.plugin },
+          point(e),
+        )
+    }
+    setDrag(undefined)
+  }
+  const background = {
+    backgroundSize: `${24 * view.z}px ${24 * view.z}px`,
+    backgroundPosition: `${view.x}px ${view.y}px`,
+  }
+  const bands = [
+    ['source', tr('来源'), 'SOURCES'],
+    ['mixer', tr('混音台'), 'MIXERS'],
+    ['destination', tr('目的地'), 'DESTINATIONS'],
+  ]
+  return (
+    <div
+      className={
+        'canvas ' +
+        (space || drag?.type === 'pan' ? 'panning ' : '') +
+        (drag?.type === 'link' ? 'wiring' : '')
+      }
+      style={background}
+      ref={container}
+      onPointerDown={down}
+      onPointerMove={move}
+      onPointerUp={up}
+      onPointerCancel={() => setDrag(undefined)}
+      onWheel={(e) => {
+        if ((e.target as Element).closest('[role=slider]')) return
+        if (!drag) zoomAt(Math.pow(1.0013, -e.deltaY), point(e))
+      }}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        if ((e.target as Element).closest('.cable')) return
+        const id = (e.target as Element).closest<HTMLElement>('[data-node]')?.dataset.node
+        if (id) {
+          select([id])
+          menu({ kind: 'context', node: id }, point(e))
+        } else if (!disabled) menu({ kind: 'add' }, point(e))
+      }}
+    >
+      {bands.map(([kind, label, en]) => {
+        const y = Math.min(...scene.nodes.filter((n) => n.kind === kind).map((n) => n.y))
+        return (
+          Number.isFinite(y) && (
+            <div key={kind} className="band" style={{ top: view.y + y * view.z - 26 }}>
+              {label} {document.documentElement.lang !== 'en' && <b>{en}</b>}
+              <i />
+            </div>
+          )
+        )
+      })}
+      <div className="world" style={{ transform: `translate(${view.x}px,${view.y}px) scale(${view.z})` }}>
+        <svg className="wires" width="1" height="1">
+          {paintOrder(scene).map((w) => (
+            <WirePath
+              key={w.id}
+              scene={scene}
+              w={w}
+              dim={!!highlight && !highlight.wires.has(w.id)}
+              on={!!highlight?.wires.has(w.id)}
+            />
+          ))}
+          {drag?.type === 'link' && (
+            <path
+              className={'draft ' + (drag.loop ? 'loop' : drag.near?.plugin ? 'side' : '')}
+              d={curve(drag.origin, drag.end, drag.tap !== 'post', !!drag.near?.plugin).d}
+            />
+          )}
+        </svg>
+        {scene.nodes.map((n) => {
+          const { w, h } = size(n)
+          const dim = highlight && !highlight.nodes.has(n.id)
+          const near = drag?.type === 'link' && drag.near?.node.id === n.id
+          const status = n.kind === 'mixer' ? '' : guardState(s, n)
+          return (
+            <div
+              key={n.id}
+              data-node={n.id}
+              className={[
+                'node',
+                n.kind,
+                status,
+                n.compact ? 'compact' : '',
+                s.selected.includes(n.id) ? 'selected' : '',
+                near ? 'near' : '',
+                dim ? 'dim' : highlight ? 'glow' : '',
+                red.includes(n.id) ? 'invalid' : '',
+              ].join(' ')}
+              onPointerEnter={() => {
+                if (n.kind === 'destination') setHover(n.id)
+              }}
+              onPointerLeave={() => setHover('')}
+              style={{ ...tint(n.color), left: n.x, top: n.y, width: w, height: h }}
+            >
+              {n.kind === 'mixer' ? <Mixer node={n} /> : <EndpointCard node={n} />}
+              <Jacks node={n} start={start} />
+            </div>
+          )
+        })}
+        {drag?.type === 'move' && (
+          <>
+            {drag.gx !== undefined && <div className="guide x" style={{ left: drag.gx }} />}
+            {drag.gy !== undefined && <div className="guide y" style={{ top: drag.gy }} />}
+          </>
+        )}
+        {drag?.type === 'box' && <div className="selection-box" style={box(drag.origin, drag.end)} />}
+        {drag?.type === 'link' && drag.loop && (
+          <div className="cross" style={{ left: drag.end.x, top: drag.end.y }}>
+            ×
+          </div>
+        )}
+      </div>
+      {!scene.nodes.length && <Empty />}
+      {(target || s.impact) && <TraceBar scene={scene} target={target} />}
+      <div className="zoom">
+        <button title={tr('缩小')} onClick={() => zoomAt(1 / 1.15)}>
+          <Minus size={13} />
+        </button>
+        <button title={tr('重置为 100%')} onClick={() => center(1)}>
+          {Math.round(view.z * 100)}%
+        </button>
+        <button title={tr('放大')} onClick={() => zoomAt(1.15)}>
+          <Plus size={13} />
+        </button>
+        <button title={tr('适应画布')} onClick={() => fit()}>
+          {view.z === 1 ? <Focus size={14} /> : <Maximize2 size={13} />}
+        </button>
+      </div>
+    </div>
+  )
+}

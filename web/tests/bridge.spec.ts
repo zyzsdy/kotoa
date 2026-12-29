@@ -1,0 +1,431 @@
+import { expect, test, type Page } from '@playwright/test'
+import type { HostMessage } from '../src/bridge'
+import type { Device, Scene } from '../src/model'
+
+type Action = { type: string; tx: number; id: string; value: boolean; scene: Scene }
+declare global {
+  interface Window {
+    replies: (message: HostMessage) => void
+    calls: Action[]
+    rejectNext?: boolean
+    startupDevices?: Device[]
+  }
+}
+const node = (page: Page, id: string) => page.locator('[data-node="' + id + '"]')
+const reply = (page: Page, m: HostMessage) => page.evaluate((msg) => window.replies(msg), m)
+const phones: Device = { id: 'render:hd', kind: 'destination', name: '测试耳机', state: 'guarded' }
+const virtual: Device = { id: 'mic:1', kind: 'destination', name: 'VB-CABLE · CABLE Output', state: 'online' }
+
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    window.calls = []
+    const webview = {
+      addEventListener: (_: unknown, fn: (e: { data: HostMessage }) => void) => {
+        window.replies = (data) => fn({ data })
+      },
+      postMessage: (action: Action) => {
+        window.calls.push(structuredClone(action))
+        if (action.type === 'ready')
+          queueMicrotask(() =>
+            window.replies({ type: 'devices', devices: window.startupDevices ?? [], driver: false }),
+          )
+        if (action.type === 'sync') {
+          const refuse = window.rejectNext
+          window.rejectNext = false
+          queueMicrotask(() =>
+            window.replies(
+              refuse
+                ? { type: 'reject', tx: action.tx, error: '模拟宿主拒绝', path: ['music'] }
+                : { type: 'ack', tx: action.tx, latency: {}, faults: {}, samples: {} },
+            ),
+          )
+        }
+      },
+    }
+    if (!window.chrome) Object.defineProperty(window, 'chrome', { value: {} })
+    Object.defineProperty(window.chrome, 'webview', { value: webview })
+  })
+  await page.goto('/')
+  await expect(page.locator('.node')).toHaveCount(11)
+  await expect.poll(() => page.evaluate(() => window.calls.map((c) => c.type))).toEqual(['ready', 'sync'])
+})
+test('rejection rolls back both UI and saved data; asynchronous plugin faults surface', async ({
+  page: p,
+}) => {
+  await p.evaluate(() => (window.rejectNext = true))
+  await node(p, 'music').locator('.mute').click()
+  await expect(p.getByRole('status')).toContainText('宿主拒绝')
+  await expect(node(p, 'music').locator('.mute')).toHaveAttribute('aria-pressed', 'false')
+  expect(
+    await p.evaluate(
+      () =>
+        JSON.parse(localStorage.getItem('kotoa.scenes.v1')!)[0].nodes.find(
+          (n: { id: string }) => n.id === 'music',
+        ).mute,
+    ),
+  ).toBe(false)
+  await reply(p, { type: 'ack', tx: 0, faults: { compress: '缺失插件' }, latency: {}, samples: {} })
+  await expect(node(p, 'music').locator('.missing')).toHaveCount(1)
+  await p.getByText('查看影响范围', { exact: true }).click()
+  await expect(p.locator('.trace-bar')).toContainText('OBS 直播间')
+  await expect(node(p, 'phones')).toHaveClass(/dim/)
+  await expect(p.locator('[data-wire="voice-music"]')).toContainText('侧链暂停')
+})
+
+test('installs OBS only after explicit confirmation and never sends a path from the UI', async ({
+  page: p,
+}) => {
+  const open = async () => {
+    await p.getByTitle('音频连接与虚拟后端').click()
+    await p.getByRole('button', { name: '安装 OBS 插件', exact: true }).click()
+    await expect(p.getByRole('dialog')).toContainText('%ProgramData%\\obs-studio\\plugins\\kotoa-audio')
+  }
+  await open()
+  await p.getByRole('button', { name: '取消', exact: true }).click()
+  expect(await p.evaluate(() => window.calls.some((c) => c.type === 'installObs'))).toBe(false)
+  await open()
+  await p.getByRole('button', { name: '安装插件', exact: true }).click()
+  expect(await p.evaluate(() => window.calls.at(-1))).toEqual({ type: 'installObs' })
+  await reply(p, { type: 'notice', message: '已安装。重新打开 OBS' })
+  await expect(p.getByRole('status')).toContainText('已安装')
+})
+
+test('binds application audio to the conference return without recording on selection or restart', async ({
+  page: p,
+}) => {
+  const app: Device = {
+    id: 'process:c:/apps/meeting.exe',
+    name: 'Meeting.exe',
+    pid: 178,
+    playing: true,
+    kind: 'source',
+    state: 'online',
+  }
+  const report = (devices: Device[]) =>
+    reply(p, { type: 'devices', devices, driver: false, cable: true, processCapture: true })
+  await report([app, virtual])
+  await node(p, 'return').getByText('选择应用', { exact: true }).click()
+  await p.locator('.inspector select').first().selectOption(app.id)
+  const bound = await p.evaluate(() => window.calls.at(-1)!.scene)
+  expect(bound.nodes.find((t) => t.id === 'meeting')?.returnDevice).toBe(app.id)
+  await report([{ ...app, state: 'guarded' }, virtual])
+  await expect(node(p, 'return').locator('.resume')).toBeVisible()
+  await report([virtual])
+  await expect(node(p, 'return')).toContainText('应用已退出')
+  await report([{ ...app, pid: 335, state: 'guarded' }, virtual])
+  expect(await p.evaluate(() => window.calls.some((a) => a.type === 'resume'))).toBe(false)
+  await node(p, 'return').locator('.resume').click()
+  expect(await p.evaluate(() => window.calls.at(-1))).toMatchObject({ type: 'resume', id: app.id })
+  await p.getByTitle('添加节点', { exact: true }).click()
+  await p.getByText('应用进程', { exact: true }).click()
+  await p.getByPlaceholder('搜索应用名称或 PID').fill('335')
+  await p.locator('.popover').getByText('Meeting.exe', { exact: true }).click()
+  await expect(p.locator('.node.source')).toHaveCount(4)
+})
+
+test('backend switching requires live confirmation and Banana takes over only on demand', async ({
+  page: p,
+}) => {
+  await reply(p, {
+    type: 'devices',
+    devices: [virtual],
+
+    driver: false,
+    cable: true,
+    banana: true,
+  })
+  await p.getByTitle('音频连接与虚拟后端').click()
+  await p.locator('.backend-option').filter({ hasText: 'Banana' }).click()
+  await p.getByRole('button', { name: '切换后端', exact: true }).click()
+  expect(await p.evaluate(() => window.calls.at(-1)?.scene.backend)).toBe('banana')
+  await reply(p, {
+    type: 'devices',
+    devices: [{ ...virtual, name: 'Voicemeeter Out B1', state: 'guarded' }],
+
+    driver: false,
+    banana: true,
+  })
+  await node(p, 'meeting').locator('.resume').click()
+  await expect(p.getByRole('dialog')).toContainText('接管 B1')
+  expect(await p.evaluate(() => window.calls.some((a) => a.type === 'resume'))).toBe(false)
+  await p.getByRole('button', { name: '连接 Banana', exact: true }).click()
+  expect(await p.evaluate(() => window.calls.at(-1))).toMatchObject({ type: 'resume', id: 'mic:1' })
+})
+test('disconnect retains binding, replug requires explicit resume and safety event updates both views', async ({
+  page: p,
+}) => {
+  const hardware = (...devices: Device[]) => reply(p, { type: 'devices', devices, driver: false })
+  await hardware(phones)
+  const output = node(p, 'phones')
+  await output.locator('.device-fault button').click()
+  await p.locator('.inspector select').first().selectOption(phones.id)
+  await expect(output).toHaveClass(/guarded/)
+  await hardware()
+  await expect(output).toContainText('设备已断开')
+  await expect(output).toContainText(phones.name)
+  await expect(p.locator('[data-wire="monitor-phones"]')).toHaveCount(1)
+  await hardware({ ...phones, detail: '已重连 · 安全静音中' })
+  await expect(output).toContainText('已重连')
+  expect(await p.evaluate(() => window.calls.some((c) => c.type === 'resume'))).toBe(false)
+  await output.locator('.resume').click()
+  expect(await p.evaluate(() => window.calls.at(-1))).toMatchObject({ type: 'resume', id: phones.id })
+  await hardware({ ...phones, state: 'online', active: true })
+  await expect(output).toHaveClass(/online/)
+  await p.getByText('停止输出', { exact: true }).click()
+  expect(await p.evaluate(() => window.calls.at(-1))).toMatchObject({ type: 'hold', id: phones.id })
+  await reply(p, { type: 'safety', panic: true, reason: '系统休眠' })
+  await expect(p.locator('.panic')).toHaveAttribute('aria-pressed', 'true')
+  await p.getByText('直播控台', { exact: true }).click()
+  await expect(p.locator('.dest-monitor').last()).toContainText('总静音中')
+})
+test('aux menu binds to chosen bus and destination has no signal generator', async ({ page: p }) => {
+  await reply(p, {
+    type: 'catalog',
+    list: [
+      {
+        type: 'vst:test',
+        name: 'Dual Bus',
+        vendor: 'test',
+        category: 'Dynamics',
+        buses: [
+          { name: 'A', channels: 1, index: 1 },
+          { name: 'B', channels: 2, index: 2 },
+        ],
+      },
+    ],
+    scanning: '',
+    failures: 0,
+  })
+  await node(p, 'music').locator('.add-effect').click()
+  await p.getByText('Dual Bus', { exact: true }).click()
+  const a = await node(p, 'voice').locator('.out').boundingBox()
+  const b = await node(p, 'music').locator('.aux').last().boundingBox()
+  await p.mouse.move(a!.x + 5, a!.y + 5)
+  await p.mouse.down()
+  await p.mouse.move(b!.x + 5, b!.y + 5, { steps: 8 })
+  await p.mouse.up()
+  await p.getByText('B · 立体声 · 空闲').click()
+  expect(await p.evaluate(() => window.calls.at(-1)?.scene.wires.at(-1)?.bus)).toBe(2)
+  await expect(p.locator('.wire-badge').filter({ hasText: '侧链 · Aux 2' })).toHaveCount(1)
+  await reply(p, { type: 'devices', devices: [virtual], driver: true })
+  await expect(node(p, 'meeting').getByText('测试音')).toHaveCount(0)
+  expect(
+    await p.evaluate(() => window.calls.some((c) => ['live', 'test', 'stopTest'].includes(c.type))),
+  ).toBe(false)
+})
+test('mini-bar reflects the host and forwards fine/coarse gain changes without a second scene', async ({
+  page: p,
+}) => {
+  const scene = await p.evaluate(() => window.calls.at(-1)!.scene)
+  await p.setViewportSize({ width: 88, height: 545 })
+  await p.goto('/?mini')
+  await expect.poll(() => p.evaluate(() => window.calls.map((c) => c.type))).toEqual(['miniReady'])
+  await reply(p, { type: 'miniState', scene, panic: false, horizontal: false })
+  const first = p.locator('.mini-track').first()
+  await first.hover()
+  await p.mouse.wheel(0, 120)
+  await p.keyboard.down('Shift')
+  await p.mouse.wheel(0, -120)
+  await p.keyboard.up('Shift')
+  await p.keyboard.down('Control')
+  await p.mouse.wheel(0, -120)
+  await p.keyboard.up('Control')
+  await expect
+    .poll(() => p.evaluate(() => window.calls.filter((c) => c.type === 'miniAction')))
+    .toEqual([
+      { type: 'miniAction', action: 'adjust', delta: -1, id: 'voice' },
+      { type: 'miniAction', action: 'adjust', delta: 0.2, id: 'voice' },
+      { type: 'miniAction', action: 'adjust', delta: 0.05, id: 'voice' },
+    ])
+  await p.setViewportSize({ width: 895, height: 64 })
+  await reply(p, { type: 'miniState', scene, panic: true, horizontal: true })
+  await expect(p.locator('.minibar')).toHaveClass(/row/)
+  await expect(p.locator('.panic')).toBeInViewport({ ratio: 1 })
+  await expect(p.locator('.panic')).toHaveText('恢复')
+})
+
+test('integrated caption and status, no mode switch, compact controls at minimum size', async ({
+  page: p,
+}) => {
+  await p.setViewportSize({ width: 1016, height: 672 })
+  await expect(p).toHaveTitle('Kotoa')
+  await expect(p.locator('footer .health')).toContainText('48 kHz')
+  await expect(p.locator('footer .health')).toContainText('CPU')
+  await expect(p.locator('body')).not.toContainText(
+    /试音|测试音|外部音频 · 内部时钟|撤销栈|直播音频路由工作站/,
+  )
+  await expect(p.locator('.toolbar .health')).toHaveCount(0)
+  await p.locator('footer .health').click()
+  await expect(p.locator('.popover')).toContainText('引擎与设备')
+  await expect(p.locator('.popover')).not.toContainText('试音')
+  await p.keyboard.press('Escape')
+  await p.getByTitle('音频连接与虚拟后端').click()
+  await expect(p.locator('.popover')).not.toContainText('引擎与设备')
+  await p.keyboard.press('Escape')
+  for (const label of ['一键整理', '锁定路由'])
+    await expect(p.getByTitle(label, { exact: true })).toHaveText('')
+  for (const [label, action] of [
+    ['最小化', 'minimize'],
+    ['最大化', 'maximize'],
+    ['关闭', 'close'],
+  ]) {
+    await p.getByTitle(label, { exact: true }).click()
+    expect(await p.evaluate(() => window.calls.at(-1))).toEqual({ type: 'window', action })
+  }
+  await reply(p, {
+    type: 'windowState',
+    maximized: true,
+    dragRegions: true,
+    profile: 'X:\\Kotoa',
+    defaultProfile: 'X:\\Default',
+  })
+  await expect(p.getByTitle('还原')).toBeVisible()
+  await p.locator('.global-trigger').click()
+  for (const lang of ['zh', 'en', 'ja']) {
+    await p.locator('.preferences select').selectOption(lang)
+    const failed = await p
+      .locator(
+        '.toolbar,.pref-body,.preference,.scene-entry,.device-fault,.controls,.rack,.bus-strip,.slot,.primary-gain,.inspector .setting,.device-actions',
+      )
+      .evaluateAll((els) =>
+        els
+          .filter((el) => el.scrollWidth > el.clientWidth + 4)
+          .map((el) => [el.className, el.scrollWidth - el.clientWidth]),
+      )
+    expect(failed, lang).toEqual([])
+  }
+})
+test('scan roots, profile confirmation and release checks are host-mediated', async ({ page: p }) => {
+  await reply(p, {
+    type: 'catalog',
+    folders: ['C:\\VST3', 'D:\\音乐\\VST3'],
+    list: [],
+    scanning: '',
+    failures: 0,
+  })
+  await reply(p, {
+    type: 'windowState',
+    maximized: false,
+    dragRegions: true,
+    profile: 'X:\\Kotoa',
+    defaultProfile: 'X:\\Default',
+  })
+  await p.locator('.global-trigger').click()
+  const last = () => p.evaluate(() => window.calls.at(-1))
+  await p.getByText('选择目录…').click()
+  expect(await last()).toEqual({ type: 'pickProfile' })
+  await reply(p, { type: 'profileChoice', path: 'D:\\配置', existing: false })
+  await expect(p.locator('.dialog')).toContainText('D:\\配置')
+  await p.getByText('取消', { exact: true }).click()
+  expect(await last()).toEqual({ type: 'pickProfile' })
+  await p.getByText('VST3 插件', { exact: true }).click()
+  await expect(p.locator('.path-row')).toHaveCount(2)
+  await p.getByText('添加目录…').click()
+  expect(await last()).toEqual({ type: 'addFolder' })
+  await p.locator('.path-row .remove').last().click()
+  expect(await last()).toEqual({ type: 'removeFolder', index: 1 })
+  await p.getByText('恢复默认').click()
+  expect(await last()).toEqual({ type: 'resetFolders' })
+  await p.getByRole('button', { name: '重新扫描', exact: true }).click()
+  expect(await last()).toEqual({ type: 'scan' })
+  await p.getByText('关于与更新').click()
+  await p.getByText('检查更新').click()
+  expect(await last()).toEqual({ type: 'checkUpdate' })
+  await expect(p.locator('.about .primary')).toBeDisabled()
+  await reply(p, { type: 'update', status: 'unpublished', tag: '' })
+  await expect(p.locator('.about')).toContainText('暂无公开的正式版本')
+  await p.getByText('检查更新').click()
+  await reply(p, { type: 'update', status: 'available', tag: 'v0.10.0' })
+  await p.getByText('查看发布页').click()
+  expect(await last()).toEqual({ type: 'openResource', id: 'releases' })
+})
+test('refused scene switch preserves the active scene on disk during deletion', async ({ page: p }) => {
+  await p.locator('.scene').click()
+  await p.getByTitle('删除场景').click()
+  await p.evaluate(() => (window.rejectNext = true))
+  await p.getByText('删除', { exact: true }).click()
+  await expect(p.getByRole('status')).toContainText('宿主拒绝')
+  await expect(p.locator('.node')).toHaveCount(11)
+  expect(await p.evaluate(() => JSON.parse(localStorage.getItem('kotoa.scenes.v1')!)[0].name)).toBe(
+    '日常连麦直播',
+  )
+})
+
+test('first launch assigns only default hardware, reload keeps existing bindings', async ({ page: p }) => {
+  await p.evaluate(() => localStorage.clear())
+  await p.addInitScript(() => {
+    const id = sessionStorage.getItem('wasOpened') ? 'new' : 'mic'
+    sessionStorage.setItem('wasOpened', 'yes')
+    window.startupDevices = [
+      { kind: 'source', id: 'capture:other', name: 'Other', state: 'online' },
+      { kind: 'source', id: 'capture:' + id, name: 'Mic', state: 'online', systemDefault: true },
+      { kind: 'destination', id: 'render:hp', name: 'Headphones', state: 'online', systemDefault: true },
+    ]
+  })
+  await p.reload()
+  const scene = () => p.evaluate(() => window.calls.find((a) => a.type === 'sync')?.scene)
+  await expect
+    .poll(async () => (await scene())?.nodes.find((n) => n.id === 'usb')?.device)
+    .toBe('capture:mic')
+  expect((await scene())?.nodes.find((n) => n.id === 'phones')?.device).toBe('render:hp')
+  expect((await scene())?.nodes.find((n) => n.id === 'player')?.device).toBe('unbound:process:1')
+  await p.reload()
+  await expect
+    .poll(async () => (await scene())?.nodes.find((n) => n.id === 'usb')?.device)
+    .toBe('capture:mic')
+  await expect(node(p, 'usb')).toContainText('设备已断开')
+})
+test('profile migration preserves scene data, locale and colors, excluding other web storage', async ({
+  page: p,
+}) => {
+  await p.evaluate(() => localStorage.setItem('unrelated', 'other'))
+  await p.locator('.global-trigger').click()
+  await p.locator('.preferences select').selectOption('ja')
+  await p.getByText('ライト', { exact: true }).click()
+  await reply(p, { type: 'profileChoice', path: 'D:\\ユーザー', existing: false })
+  await p.locator('.dialog .primary').click()
+  const data = await p.evaluate(() => window.calls.at(-1) as unknown as { storage: Record<string, string> })
+  expect(data.storage['kotoa.language']).toBe('ja')
+  expect(data.storage['kotoa.theme']).toBe('light')
+  expect(data.storage.unrelated).toBeUndefined()
+  const id = JSON.parse(data.storage['kotoa.scenes.v1'])[0].id
+  await p.addInitScript((storage) => {
+    localStorage.clear()
+    window.kotoaHost = { language: 'zh-CN', dragRegions: true, storage }
+  }, data.storage)
+  await p.reload()
+  await expect(p.locator('html')).toHaveAttribute('lang', 'ja')
+  await expect(p.locator('html')).toHaveAttribute('data-theme', 'light')
+  await expect.poll(() => p.evaluate(() => window.calls.find((a) => a.type === 'sync')?.scene.id)).toBe(id)
+  expect(await p.evaluate(() => window.calls.some((a) => a.type === 'imported'))).toBe(true)
+})
+
+test('system language comes from Windows and the fallback directory can be reset', async ({ page: p }) => {
+  await p.addInitScript(() => {
+    window.kotoaHost = { language: 'ja-JP', dragRegions: true }
+  })
+  await p.reload()
+  await expect(p.locator('html')).toHaveAttribute('lang', 'ja')
+  await expect(p.locator('.scene span')).toHaveText('通話配信')
+  const profile = 'X:\\Default'
+  await reply(p, {
+    type: 'windowState',
+    maximized: false,
+    profile,
+    defaultProfile: profile,
+    profileFallback: true,
+    dragRegions: true,
+  })
+  await p.locator('.global-trigger').click()
+  await expect(p.locator('.preferences select')).toHaveValue('system')
+  await expect(p.locator('.preferences [role=alert]')).toBeVisible()
+  await p.getByRole('button', { name: '既定に戻す' }).click()
+  expect(await p.evaluate(() => window.calls.at(-1))).toEqual({ type: 'pickProfile', reset: true })
+  await reply(p, { type: 'profileChoice', path: profile, existing: true })
+  await p.locator('.dialog .primary').click()
+  expect(await p.evaluate(() => window.calls.at(-1))).toEqual({
+    type: 'activateProfile',
+    path: profile,
+    storage: {},
+  })
+})

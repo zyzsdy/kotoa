@@ -1,0 +1,23 @@
+# Kotoa 0.3.0 · 组件与许可
+
+Kotoa 本项目代码选择 [GNU Affero General Public License v3.0](LICENSE)（`AGPL-3.0-only`）。桌面包的 `licenses` 文件夹保留了运行时组件的上游声明。源码包中的版本、下载方式和校验值见 `CMakeLists.txt`、`obs/Plugin.cmake`、`scripts/Dependencies.ps1`、`scripts/Package.ps1` 及 `web/package-lock.json`。
+
+## 外部音频软件
+
+- **VB-CABLE** 是 VB-Audio Software 提供的捐赠软件（donationware）。来源为 [www.vb-cable.com](https://www.vb-cable.com/)，欢迎捐赠支持作者。桌面包中的 `VB-CABLE/VBCABLE_Driver_Pack46.zip` 是[官方标准包](https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip)的原样副本，版权和许可均归原作者。程序不自动安装。Kotoa 的源码许可不适用于这个独立归档。没有附带 VB-CABLE A+B 或 C+D。
+- **Voicemeeter Banana** 是 VB-Audio 的捐赠软件。来源为 [www.voicemeeter.com](https://www.voicemeeter.com/)，欢迎捐赠。用户自行安装。Kotoa 按 [Remote API 文档](https://download.vb-audio.com/Download_CABLE/VoicemeeterRemoteAPI.pdf)动态调用已安装的 x64 DLL，桌面包没有附带 Voicemeeter、Remote DLL 或 SDK。
+- [VB-Audio 的许可与分发条件](https://vb-audio.com/Services/licensing.htm)适用于上述产品。专业用途需购买相应许可。在员工或最终用户无法自行识别产品或支持作者的专业环境中分发时，分发方须按部署数量购买许可。参见 [VB-Audio 商店](https://shop.vb-audio.com/)。
+- **OBS Studio** 由用户安装。Kotoa 音频源使用 [libobs 32.0.1](https://github.com/obsproject/obs-studio/tree/32.0.1/libobs) 的公开接口编译，运行时由 OBS 加载。OBS 的 GPL 声明见 `licenses/OBS/COPYING`。桌面包仅提供本项目的插件和说明，源码在对应版本源码包的 `obs/` 目录。
+
+## 桌面宿主与界面
+
+| 组件 | 项目中的用途 | 上游声明 |
+| --- | --- | --- |
+| [JUCE 9.0.7](https://github.com/juce-framework/JUCE/releases/tag/9.0.7) | VST3 宿主和插件编辑器 | 本项目采用 AGPLv3 选项。见 `licenses/JUCE/LICENSE.md`，框架所含依赖见同目录 `JUCE.spdx.json` |
+| [Steinberg VST3 SDK](https://github.com/steinbergmedia/vst3sdk) | 使用 JUCE 随附的 SDK | `licenses/VST3/LICENSE.txt`，MIT |
+| [Microsoft.Web.WebView2](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.4443.33) | WebView2 接口与静态加载器 | `licenses/WebView2/LICENSE.txt` 和 `NOTICE.txt` |
+| [React、React DOM 和 Scheduler](https://github.com/facebook/react) | 画布和控台组件 | 各自目录中的 `LICENSE`，MIT |
+| [Lucide React](https://lucide.dev/) | 界面图标 | `licenses/lucide-react/LICENSE`，含 ISC 与 MIT 声明 |
+| [Plus Jakarta Sans](https://github.com/tokotype/PlusJakartaSans) 和 [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) | 本地界面字体，使用 Fontsource Variable 包 | `licenses/@fontsource-variable` 下各自的 SIL Open Font License 1.1 |
+
+Microsoft Edge WebView2 Runtime 由系统环境提供。构建工具与 WDK 通过各自安装渠道取得。用户安装的第三方插件、预设和音频内容不包含在 Kotoa 包内。文档中的产品名称用于说明测试与互通场景。当前文件用于开发和本地验证，公开分发前还需核对完整对应源码、第三方组件声明及驱动签名。

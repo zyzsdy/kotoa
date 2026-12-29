@@ -1,0 +1,13 @@
+/.deps/
+/build*/
+/out/
+/dist/
+/.vs/
+/CMakeUserPresets.json
+/web/node_modules/
+/web/dist/
+/web/test-results/
+/web/playwright-report/
+*.user
+*.log
+.DS_Store

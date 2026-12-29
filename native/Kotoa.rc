@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include <windows.h>
+101 ICON "Kotoa.ico"
+1 VERSIONINFO
+    FILEVERSION 0,3,0,0
+    PRODUCTVERSION 0,3,0,0
+    FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+    FILEFLAGS 0x0L
+    FILEOS VOS_NT_WINDOWS32
+    FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "Kotoa\0"
+            VALUE "FileVersion", "0.3.0\0"
+            VALUE "InternalName", "Kotoa\0"
+            VALUE "OriginalFilename", "Kotoa.exe\0"
+            VALUE "ProductName", "Kotoa\0"
+            VALUE "ProductVersion", "0.3.0\0"
+            VALUE "LegalCopyright", "Kotoa contributors - AGPL-3.0-only\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

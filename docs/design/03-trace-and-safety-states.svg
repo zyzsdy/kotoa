@@ -1,0 +1,254 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 860" width="1440" height="860">
+  <defs>
+    <style>
+      .ui { font-family: "Microsoft YaHei UI", "PingFang SC", "Segoe UI", system-ui, sans-serif; }
+      .mono { font-family: "JetBrains Mono", "Cascadia Mono", Consolas, monospace; }
+      .h1 { font-size: 20px; font-weight: 800; fill: #F2F4F8; }
+      .h2 { font-size: 13px; font-weight: 700; fill: #9AA4B5; letter-spacing: 0.5px; }
+      .card-t { font-size: 13.5px; font-weight: 700; fill: #F2F4F8; }
+      .sub { font-size: 11px; font-weight: 500; fill: #9AA4B5; }
+      .muted { font-size: 10.5px; font-weight: 500; fill: #69758A; }
+      .btn { font-size: 11.5px; font-weight: 700; }
+    </style>
+    <pattern id="dotGrid3" width="22" height="22" patternUnits="userSpaceOnUse">
+      <circle cx="11" cy="11" r="1" fill="#1F2533" />
+    </pattern>
+    <filter id="glowBlue" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="0" stdDeviation="6" flood-color="#38BDF8" flood-opacity="0.55" />
+    </filter>
+    <filter id="glowRed" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="0" stdDeviation="5" flood-color="#EF4444" flood-opacity="0.55" />
+    </filter>
+    <filter id="sh3" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#04060A" flood-opacity="0.45" />
+    </filter>
+  </defs>
+
+  <rect width="1440" height="860" rx="12" fill="#0F1115" />
+
+  <!-- Header -->
+  <rect x="0" y="0" width="1440" height="64" fill="#151921" />
+  <line x1="0" y1="64" x2="1440" y2="64" stroke="#252C3A" stroke-width="1" />
+  <text x="32" y="34" class="ui h1">Kotoa 逆向信号溯源 &amp; 直播安全 / 异常恢复状态规范</text>
+  <text x="32" y="52" class="ui sub">一键排查连麦回声 · 拔插静音安全防社死 · 缺失插件占位与不兼容旁通 · 环路拦截与测试音核对</text>
+
+  <!-- ===================================================================== -->
+  <!-- TOP SECTION: ONE-CLICK REVERSE SIGNAL TRACE (y=82..448)               -->
+  <!-- ===================================================================== -->
+  <text x="32" y="94" class="ui h2">01 · 目的地一键逆向溯源（选中「腾讯会议麦克风」：只高亮上游真实通路，其余降至 22% 不透明度，一眼证明无回声）</text>
+
+  <rect x="32" y="108" width="1376" height="332" rx="16" fill="#0D1016" stroke="#253042" stroke-width="1.3" />
+  <rect x="32" y="108" width="1376" height="332" rx="16" fill="url(#dotGrid3)" />
+
+  <!-- Trace Active Banner inside Canvas -->
+  <rect x="292" y="122" width="856" height="38" rx="19" fill="#10253A" stroke="#38BDF8" stroke-width="1.4" filter="url(#glowBlue)" />
+  <circle cx="316" cy="141" r="5" fill="#38BDF8" />
+  <text x="330" y="146" class="ui" font-size="12.5" font-weight="700" fill="#E0F2FE">正在溯源目的地：「腾讯会议麦克风 (Kotoa Mic 2)」 · 仅包含 1 个来源（USB 麦克风） · 未混入连麦回传 ✓</text>
+  <rect x="1062" y="128" width="76" height="26" rx="13" fill="#1E3A5F" />
+  <text x="1100" y="145" text-anchor="middle" class="ui" font-size="11" font-weight="700" fill="#BAE6FD">退出溯源</text>
+
+  <!-- DIMMED UNRELATED NODES & CABLES (opacity 0.22) -->
+  <g opacity="0.22">
+    <!-- Dimmed Cables -->
+    <path d="M510 226 C510 245, 510 245, 510 264" fill="none" stroke="#A78BFA" stroke-width="2.4" />
+    <path d="M840 226 C840 245, 840 245, 840 264" fill="none" stroke="#34D399" stroke-width="2.4" />
+    <path d="M510 340 C510 364, 830 364, 830 378" fill="none" stroke="#2DD4BF" stroke-width="2.2" />
+    <path d="M840 340 C840 360, 1170 360, 1170 378" fill="none" stroke="#34D399" stroke-width="2.4" />
+    <path d="M294 302 C350 302, 350 302, 404 302" fill="none" stroke="#F59E0B" stroke-width="2.2" stroke-dasharray="5 4" />
+
+    <!-- Dimmed Source: Music -->
+    <rect x="404" y="176" width="212" height="50" rx="12" fill="#171B22" stroke="#2B3445" />
+    <text x="420" y="200" class="ui card-t">音乐播放器</text>
+    <text x="420" y="216" class="ui muted">Windows 播放端 · Play 1</text>
+
+    <!-- Dimmed Source: Call -->
+    <rect x="734" y="176" width="212" height="50" rx="12" fill="#171B22" stroke="#2B3445" />
+    <text x="750" y="200" class="ui card-t">腾讯会议声音</text>
+    <text x="750" y="216" class="ui muted">Windows 播放端 · Play 2</text>
+
+    <!-- Dimmed Mixer: Music -->
+    <rect x="404" y="264" width="212" height="76" rx="14" fill="#171B22" stroke="#2B3445" />
+    <text x="420" y="292" class="ui card-t">音乐 (44.1k · 立体声)</text>
+    <text x="420" y="316" class="ui muted">压缩器 · Pro-C2 | -8.5 dB</text>
+
+    <!-- Dimmed Mixer: Call -->
+    <rect x="734" y="264" width="212" height="76" rx="14" fill="#171B22" stroke="#2B3445" />
+    <text x="750" y="292" class="ui card-t">连麦人声 (48k · 立体声)</text>
+    <text x="750" y="316" class="ui muted">无效果器 | -2.0 dB</text>
+
+    <!-- Dimmed Mixer: Master -->
+    <rect x="1064" y="264" width="212" height="76" rx="14" fill="#171B22" stroke="#2B3445" />
+    <text x="1080" y="292" class="ui card-t">直播母带 (48k · 立体声)</text>
+    <text x="1080" y="316" class="ui muted">母带限幅器 | 0.0 dB</text>
+
+    <!-- Dimmed Dest: OBS -->
+    <rect x="734" y="378" width="212" height="48" rx="12" fill="#171B22" stroke="#2B3445" />
+    <text x="750" y="400" class="ui card-t">OBS 直播间</text>
+    <text x="750" y="416" class="ui muted">Kotoa Mic 1</text>
+
+    <!-- Dimmed Dest: Headphones -->
+    <rect x="1064" y="378" width="212" height="48" rx="12" fill="#171B22" stroke="#2B3445" />
+    <text x="1080" y="400" class="ui card-t">物理耳机</text>
+    <text x="1080" y="416" class="ui muted">MOTU M2 Phones</text>
+  </g>
+
+  <!-- HIGHLIGHTED ACTIVE TRACED PATH (100% crisp + cyan glow) -->
+  <g>
+    <!-- Active Glow Cables -->
+    <path d="M188 226 C188 245, 188 245, 188 264" fill="none" stroke="#38BDF8" stroke-width="3.6" filter="url(#glowBlue)" />
+    <path d="M188 340 C188 362, 510 356, 510 378" fill="none" stroke="#38BDF8" stroke-width="3.6" filter="url(#glowBlue)" />
+
+    <!-- Highlighted Source: USB Mic -->
+    <rect x="82" y="176" width="212" height="50" rx="12" fill="#162231" stroke="#38BDF8" stroke-width="2" filter="url(#glowBlue)" />
+    <circle cx="98" cy="201" r="4.5" fill="#22C55E" />
+    <text x="110" y="198" class="ui card-t">USB 麦克风</text>
+    <text x="110" y="215" class="ui" font-size="10.5" fill="#7DD3FC">上游来源 #1 · 物理输入</text>
+    <circle cx="188" cy="226" r="6" fill="#0F1115" stroke="#38BDF8" stroke-width="2.6" />
+
+    <!-- Highlighted Mixer: Vocal -->
+    <rect x="82" y="264" width="212" height="76" rx="14" fill="#162231" stroke="#38BDF8" stroke-width="2" filter="url(#glowBlue)" />
+    <circle cx="188" cy="264" r="6" fill="#0F1115" stroke="#38BDF8" stroke-width="2.6" />
+    <text x="98" y="290" class="ui card-t">人声</text>
+    <rect x="138" y="276" width="76" height="19" rx="9.5" fill="#1E3A5F" />
+    <text x="176" y="289" text-anchor="middle" class="mono" font-size="9.5" fill="#BAE6FD">48k · 单声道</text>
+    <text x="98" y="314" class="ui sub" fill="#CBD5E1">降噪 RNNoise → 人声 EQ</text>
+    <text x="98" y="330" class="mono" font-size="10.5" fill="#7DD3FC">输出 +0.0 dB · 未静音</text>
+    <circle cx="188" cy="340" r="6" fill="#0F1115" stroke="#38BDF8" stroke-width="2.6" />
+
+    <!-- Highlighted Target Destination: Tencent Meeting Mic -->
+    <rect x="380" y="378" width="260" height="48" rx="12" fill="#152B42" stroke="#38BDF8" stroke-width="2.2" filter="url(#glowBlue)" />
+    <circle cx="510" cy="378" r="6" fill="#0F1115" stroke="#38BDF8" stroke-width="2.6" />
+    <text x="396" y="399" class="ui card-t">◎ 腾讯会议麦克风</text>
+    <text x="396" y="416" class="ui" font-size="10.5" fill="#7DD3FC">Kotoa Mic 2 · 端到端延迟 3.8 ms</text>
+    <rect x="576" y="389" width="52" height="24" rx="12" fill="#0EA5E9" />
+    <text x="602" y="405" text-anchor="middle" class="ui" font-size="10.5" font-weight="700" fill="#08131E">溯源中</text>
+  </g>
+
+  <!-- Echo Safety Badge Floating Right -->
+  <rect x="1064" y="176" width="320" height="62" rx="12" fill="#11261E" stroke="#22C55E" stroke-opacity="0.6" stroke-width="1.2" />
+  <text x="1082" y="200" class="ui" font-size="12" font-weight="700" fill="#86EFAC">✓ 回声安全核对通过</text>
+  <text x="1082" y="220" class="ui" font-size="11" fill="#A7F3D0">「腾讯会议声音 (Play 2)」未流向「会议麦克风」</text>
+
+  <!-- ===================================================================== -->
+  <!-- BOTTOM SECTION: 4 LIVE SAFETY & FAULT RECOVERY STATES (y=468..832)    -->
+  <!-- ===================================================================== -->
+  <text x="32" y="476" class="ui h2">02 · 四大直播安全与异常恢复交互态（防止断线外放、误开麦、环路啸叫与错选端点）</text>
+
+  <!-- CARD 1: Hot-Plug Disconnect -> Safe Muted Reconnect -->
+  <g filter="url(#sh3)">
+    <rect x="32" y="492" width="330" height="338" rx="16" fill="#151921" stroke="#2A3242" stroke-width="1.2" />
+    <text x="50" y="520" class="ui card-t">A. 设备拔出占位 &amp; 重连安全静音</text>
+    <text x="50" y="538" class="ui muted">永不自动切换到 Windows 默认外放扬声器</text>
+
+    <!-- Substate 1: Disconnected -->
+    <rect x="50" y="554" width="294" height="96" rx="12" fill="#1F1418" stroke="#EF4444" stroke-width="1.4" stroke-dasharray="6 4" />
+    <rect x="64" y="566" width="62" height="20" rx="10" fill="#451A1A" />
+    <text x="95" y="580" text-anchor="middle" class="ui" font-size="10" font-weight="700" fill="#FCA5A5">设备已断开</text>
+    <text x="134" y="580" class="ui card-t">物理耳机</text>
+    <text x="64" y="602" class="ui sub" fill="#FDA4AF">MOTU M2 Phones 失联 · 原连线已完整保留</text>
+    <rect x="64" y="614" width="118" height="24" rx="6" fill="#2A1D22" stroke="#7F1D1D" stroke-width="1" />
+    <text x="123" y="630" text-anchor="middle" class="ui" font-size="10.5" font-weight="600" fill="#FECACA">手动更换输出设备</text>
+
+    <!-- Arrow Down -->
+    <text x="197" y="670" text-anchor="middle" class="ui" font-size="11" font-weight="700" fill="#FBBF24">↓ 重新插入耳机后</text>
+
+    <!-- Substate 2: Reconnected in Safe Muted State -->
+    <rect x="50" y="684" width="294" height="128" rx="12" fill="#221D12" stroke="#F59E0B" stroke-width="1.6" />
+    <rect x="64" y="698" width="114" height="20" rx="10" fill="#452E0D" />
+    <text x="121" y="712" text-anchor="middle" class="ui" font-size="10" font-weight="700" fill="#FCD34D">已重连 · 安全静音中</text>
+    <text x="186" y="712" class="ui card-t">物理耳机</text>
+    <text x="64" y="736" class="ui sub" fill="#FDE68A">已重新绑定 MOTU M2，但保持静音以防爆音外放</text>
+    <text x="64" y="753" class="ui muted">恢复前音量记忆：-4.5 dB</text>
+    <rect x="64" y="768" width="150" height="32" rx="8" fill="#F59E0B" />
+    <text x="139" y="788" text-anchor="middle" class="ui btn" fill="#1F1304">确认恢复发声</text>
+    <rect x="224" y="768" width="106" height="32" rx="8" fill="#2A241A" stroke="#785318" stroke-width="1" />
+    <text x="277" y="788" text-anchor="middle" class="ui btn" fill="#FCD34D">继续静音</text>
+  </g>
+
+  <!-- CARD 2: Missing Plugin & Format Incompatibility -->
+  <g filter="url(#sh3)">
+    <rect x="380" y="492" width="330" height="338" rx="16" fill="#151921" stroke="#2A3242" stroke-width="1.2" />
+    <text x="398" y="520" class="ui card-t">B. 插件缺失 &amp; 格式不兼容保护</text>
+    <text x="398" y="538" class="ui muted">工程重开缺插件或改声道时，音频不断流</text>
+
+    <!-- Missing Plugin Slot -->
+    <text x="398" y="566" class="ui" font-size="11" font-weight="600" fill="#9AA4B5">1. 重开工程检测到缺失插件（占位不断链）</text>
+    <rect x="398" y="578" width="294" height="92" rx="11" fill="#1E1718" stroke="#EF4444" stroke-width="1.3" stroke-dasharray="5 3" />
+    <text x="412" y="600" class="ui" font-size="12" font-weight="700" fill="#FCA5A5">⚠ 缺失插件：Waves Clarity Vx</text>
+    <text x="412" y="618" class="ui muted">已安全直通旁通，原侧链与预设状态已冻结保留</text>
+    <rect x="412" y="630" width="94" height="28" rx="7" fill="#3B1D22" stroke="#EF4444" stroke-width="1" />
+    <text x="459" y="648" text-anchor="middle" class="ui" font-size="11" font-weight="700" fill="#FECACA">替换插件</text>
+    <rect x="516" y="630" width="90" height="28" rx="7" fill="#212633" />
+    <text x="561" y="648" text-anchor="middle" class="ui" font-size="11" font-weight="600" fill="#CBD5E1">移除槽位</text>
+
+    <!-- Format Incompatible Bypass -->
+    <text x="398" y="700" class="ui" font-size="11" font-weight="600" fill="#9AA4B5">2. 混音器切为「单声道」导致插件不兼容</text>
+    <rect x="398" y="712" width="294" height="100" rx="11" fill="#211D13" stroke="#F59E0B" stroke-width="1.3" />
+    <text x="412" y="734" class="ui" font-size="12" font-weight="700" fill="#FCD34D">⚡ 已自动旁通：Valhalla Stereo Reverb</text>
+    <text x="412" y="752" class="ui muted">原因：该 VST3 仅支持立体声，当前混音器为单声道</text>
+    <rect x="412" y="768" width="124" height="28" rx="7" fill="#3B2A10" stroke="#F59E0B" stroke-width="1" />
+    <text x="474" y="786" text-anchor="middle" class="ui" font-size="11" font-weight="700" fill="#FEF3C7">切回立体声 (撤销)</text>
+    <rect x="546" y="768" width="100" height="28" rx="7" fill="#212633" />
+    <text x="596" y="786" text-anchor="middle" class="ui" font-size="11" font-weight="600" fill="#CBD5E1">保持旁通</text>
+  </g>
+
+  <!-- CARD 3: Audio Feedback Loop Rejection -->
+  <g filter="url(#sh3)">
+    <rect x="728" y="492" width="330" height="338" rx="16" fill="#151921" stroke="#2A3242" stroke-width="1.2" />
+    <text x="746" y="520" class="ui card-t">C. 音频环路实时拦截（主路 + 侧链联合检测）</text>
+    <text x="746" y="538" class="ui muted">拖拽试图成环时立刻红框拒接，保护耳朵与引擎</text>
+
+    <!-- Mini Diagram of Loop Rejection -->
+    <rect x="746" y="554" width="294" height="196" rx="12" fill="#0F1218" stroke="#252C3A" stroke-width="1" />
+    <!-- Node A: Vocal (Red Border) -->
+    <rect x="770" y="574" width="114" height="50" rx="10" fill="#26161B" stroke="#EF4444" stroke-width="1.8" filter="url(#glowRed)" />
+    <text x="827" y="599" text-anchor="middle" class="ui" font-size="12" font-weight="700" fill="#FECACA">混音器 A · 人声</text>
+    <text x="827" y="615" text-anchor="middle" class="ui" font-size="9.5" fill="#FCA5A5">成环涉及节点</text>
+
+    <!-- Node B: Master (Red Border) -->
+    <rect x="906" y="676" width="114" height="48" rx="10" fill="#26161B" stroke="#EF4444" stroke-width="1.8" filter="url(#glowRed)" />
+    <text x="963" y="698" text-anchor="middle" class="ui" font-size="12" font-weight="700" fill="#FECACA">混音器 B · 母带</text>
+    <text x="963" y="714" text-anchor="middle" class="ui" font-size="9.5" fill="#FCA5A5">成环涉及节点</text>
+
+    <!-- Existing Forward Edge A -> B -->
+    <path d="M825 620 C825 654, 963 644, 963 676" fill="none" stroke="#38BDF8" stroke-width="2.4" />
+    <!-- Rejected Backward Drag B -> A -->
+    <path d="M963 724 C963 744, 756 742, 756 640 C756 560, 825 554, 825 572" fill="none" stroke="#EF4444" stroke-width="2.8" stroke-dasharray="5 3" filter="url(#glowRed)" />
+    <!-- Reject Cross Icon -->
+    <circle cx="825" cy="572" r="9" fill="#EF4444" />
+    <text x="825" y="576" text-anchor="middle" class="ui" font-size="11" font-weight="800" fill="#FFFFFF">✕</text>
+
+    <!-- Error Toast -->
+    <rect x="746" y="762" width="294" height="50" rx="10" fill="#32161B" stroke="#EF4444" stroke-width="1.2" />
+    <text x="760" y="783" class="ui" font-size="11.5" font-weight="700" fill="#FCA5A5">⊘ 无法连接：会形成音频反馈环路</text>
+    <text x="760" y="801" class="ui" font-size="10.5" fill="#FECACA">路径：人声 → 直播母带 → 人声（含侧链）</text>
+  </g>
+
+  <!-- CARD 4: System Endpoint Verification & Test Tone -->
+  <g filter="url(#sh3)">
+    <rect x="1076" y="492" width="332" height="338" rx="16" fill="#151921" stroke="#2A3242" stroke-width="1.2" />
+    <text x="1094" y="520" class="ui card-t">D. 外部软件选错端点核对（测试音）</text>
+    <text x="1094" y="538" class="ui muted">开播前 3 秒确认 OBS / 会议选对虚拟麦克风</text>
+
+    <!-- Destination Card with Active Test Tone -->
+    <rect x="1094" y="554" width="296" height="162" rx="14" fill="#17202B" stroke="#38BDF8" stroke-width="1.6" />
+    <text x="1110" y="580" class="ui card-t">OBS 直播间</text>
+    <rect x="1256" y="565" width="120" height="22" rx="11" fill="#123045" />
+    <text x="1316" y="580" text-anchor="middle" class="ui" font-size="10" font-weight="700" fill="#7DD3FC">🔊 正在发送测试音</text>
+    <text x="1110" y="600" class="ui sub">输出至 Windows 麦克风 · Kotoa Mic 1</text>
+
+    <!-- Animated Waveform Graphic -->
+    <rect x="1110" y="614" width="264" height="44" rx="8" fill="#0F141C" />
+    <path d="M1120 636 Q1130 620 1140 636 T1160 636 T1180 636 T1200 636 T1220 636 T1240 636 T1260 636" fill="none" stroke="#38BDF8" stroke-width="2.2" />
+    <text x="1364" y="640" text-anchor="end" class="mono" font-size="9.5" fill="#7DD3FC">-18 dBFS 粉噪</text>
+
+    <rect x="1110" y="670" width="264" height="32" rx="8" fill="#0EA5E9" />
+    <text x="1242" y="690" text-anchor="middle" class="ui btn" fill="#08131E">停止测试音（点击或 5 秒自动停）</text>
+
+    <!-- Guidance Tip -->
+    <rect x="1094" y="730" width="296" height="82" rx="10" fill="#11141A" stroke="#222A38" stroke-width="1" />
+    <text x="1110" y="752" class="ui" font-size="11.5" font-weight="700" fill="#E2E8F0">开播前核对提示</text>
+    <text x="1110" y="772" class="ui" font-size="11" fill="#94A3B8">1. 此时观察 OBS 中「Kotoa Mic 1」电平条跳动</text>
+    <text x="1110" y="792" class="ui" font-size="11" fill="#94A3B8">2. 请确保 OBS 已关闭重复的「桌面音频」采集</text>
+  </g>
+</svg>

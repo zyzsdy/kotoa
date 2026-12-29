@@ -1,0 +1,767 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include "Devices.h"
+#include "Timing.h"
+#include "Banana.h"
+#include <audioclient.h>
+#include <initguid.h>
+#include <mmdeviceapi.h>
+#include <functiondiscoverykeys_devpkey.h>
+#include <wrl/client.h>
+
+namespace kotoa {
+using Microsoft::WRL::ComPtr;
+using Pair = ClockFifo::Pair;
+namespace {
+constexpr auto block = transport::quantum;
+Id virtualId(int i) {
+    return std::string(i < 4 ? "play:" : "mic:") + char('1' + (i % 4));
+}
+Kind direction(int i) {
+    return i < 4 ? Kind::source : Kind::destination;
+}
+Text kindName(Kind kind) {
+    return kind == Kind::source ? "source" : "destination";
+}
+Id prefix(Kind kind) {
+    return kind == Kind::source ? "capture:" : "render:";
+}
+void checked(HRESULT hr) {
+    if (FAILED(hr)) throw hr;
+}
+Text property(IPropertyStore* store, const PROPERTYKEY& key) {
+    PROPVARIANT value{};
+    Text text;
+    if (SUCCEEDED(store->GetValue(key, &value)) && value.vt == VT_LPWSTR) text = Text(value.pwszVal);
+    PropVariantClear(&value);
+    return text;
+}
+EndpointRole endpointRole(IPropertyStore* store, Kind kind, const Text& name) {
+    return classifyEndpoint(kind, property(store, PKEY_AudioEndpoint_Association),
+                            property(store, PKEY_DeviceInterface_FriendlyName),
+                            property(store, PKEY_Device_DeviceDesc), name);
+}
+struct ComThread {
+    HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    ~ComThread() {
+        if (SUCCEEDED(hr)) CoUninitialize();
+    }
+};
+} // namespace
+
+EndpointRole classifyEndpoint(Kind kind, const Text& association, const Text& adapter,
+                              const Text& description, const Text& name) {
+    // Some endpoints publish a generic association. Use the adapter and
+    // pin name together in that case. Never bind a lookalike by name alone.
+    if (adapter.startsWithIgnoreCase("VB-Audio Voicemeeter ")) return EndpointRole::voicemeeter;
+    const bool cable = adapter.equalsIgnoreCase("VB-Audio Virtual Cable");
+    if (kind == Kind::destination) {
+        if (association.equalsIgnoreCase("{B961F7FD-8C2D-4378-9DA3-5A3A89511B75}"))
+            return EndpointRole::cableOther;
+        if (association.equalsIgnoreCase("{B961F7FD-8C2D-4378-9DA3-5A3A89511B74}") ||
+            (cable && (description.equalsIgnoreCase("CABLE Input") ||
+                       (!description.equalsIgnoreCase("CABLE In 16 Ch") &&
+                        name.equalsIgnoreCase("CABLE Input (VB-Audio Virtual Cable)")))))
+            return EndpointRole::cableSend;
+    }
+    if (cable || association.equalsIgnoreCase("{B961F7FC-8C2D-4378-9DA3-5A3A89511B74}"))
+        return EndpointRole::cableOther;
+    return EndpointRole::regular;
+}
+
+std::vector<HardwareInfo> Devices::enumerate() {
+    ComPtr<IMMDeviceEnumerator> enumerator;
+    std::vector<HardwareInfo> result;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_INPROC_SERVER,
+                                IID_PPV_ARGS(&enumerator))))
+        return {};
+    for (auto kind : {Kind::source, Kind::destination}) {
+        ComPtr<IMMDeviceCollection> devices;
+        if (FAILED(enumerator->EnumAudioEndpoints(kind == Kind::source ? eCapture : eRender,
+                                                  DEVICE_STATE_ACTIVE, &devices)))
+            continue;
+        ComPtr<IMMDevice> preferred;
+        enumerator->GetDefaultAudioEndpoint(kind == Kind::source ? eCapture : eRender, eConsole, &preferred);
+        LPWSTR preferredId = nullptr;
+        if (preferred) preferred->GetId(&preferredId);
+        const Id defaultId = preferredId ? prefix(kind) + Text(preferredId).toStdString() : "";
+        CoTaskMemFree(preferredId);
+        UINT count = 0;
+        if (FAILED(devices->GetCount(&count))) continue;
+        for (UINT i = 0; i < count; ++i) {
+            ComPtr<IMMDevice> device;
+            ComPtr<IPropertyStore> properties;
+            LPWSTR endpoint = nullptr;
+            if (FAILED(devices->Item(i, &device)) ||
+                FAILED(device->OpenPropertyStore(STGM_READ, &properties)) || FAILED(device->GetId(&endpoint)))
+                continue;
+            Id id = prefix(kind) + Text(endpoint).toStdString();
+            CoTaskMemFree(endpoint);
+            PROPVARIANT value{};
+            if (SUCCEEDED(properties->GetValue(PKEY_Device_FriendlyName, &value)) && value.vt == VT_LPWSTR) {
+                Text name(value.pwszVal);
+                if (!name.containsIgnoreCase("Kotoa Play ") && !name.containsIgnoreCase("Kotoa Mic "))
+                    result.push_back({id, kind, name, endpointRole(properties.Get(), kind, name), 0, 0, false,
+                                      id == defaultId});
+            }
+            PropVariantClear(&value);
+        }
+    }
+    return result;
+}
+
+Port::Port(Id key, Kind type, std::atomic<bool>& emergency)
+    : id(std::move(key)), kind(type), panic(emergency) {
+    for (int i = 0; i < 8; ++i)
+        if (virtualId(i) == id) index = i;
+    for (int i = 1; i <= int(obslink::buses); ++i)
+        if (id == "obs:" + std::to_string(i)) obsBus = i;
+    if (obsBus) publisher = std::make_unique<obslink::Publisher>();
+    ready = false;
+}
+
+Port::~Port() {
+    shutdown();
+}
+
+void Port::read(Block& input, int n, std::uint64_t) noexcept {
+    if (flushInput.exchange(false)) fifo.discard();
+    Pair frames[maxBlock];
+    fifo.take(frames, n, double(inputRate.load(std::memory_order_relaxed)) / clockRate);
+    for (int i = 0; i < n; ++i) {
+        input[0][i] = frames[i].l;
+        input[1][i] = frames[i].r;
+    }
+}
+
+void Port::write(const Block& output, int n) noexcept {
+    if (!ready) return;
+    // Do not queue speech while Banana is launching, or while a driver
+    // microphone has no consumer. The first active callback starts fresh.
+    if (isVirtual() && !running) return;
+    if (publisher) {
+        static_assert(block == obslink::frames);
+        if (n == block) {
+            Block safe;
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < n; ++i) safe[c][i] = std::clamp(output[c][i], -1.f, 1.f);
+            if (panic) safe.clear(n);
+            publisher->send(safe[0].data(), safe[1].data());
+        }
+        return;
+    }
+    Pair frames[maxBlock];
+    for (int i = 0; i < n; ++i) {
+        frames[i].l = std::clamp(output[0][i], -1.f, 1.f);
+        frames[i].r = std::clamp(output[1][i], -1.f, 1.f);
+    }
+    fifo.push(frames, n);
+}
+void Port::shutdown() {
+    ready = false;
+    if (publisher) publisher->stop();
+    flushInput = true;
+    flushOutput = true;
+    if (worker.joinable()) {
+        worker.request_stop();
+        worker.join();
+    }
+    running = opening = false;
+    ready = false;
+}
+void Port::resume(HardwareInfo target) {
+    if (ready || opening) return;
+    shutdown();
+    startupError.clear();
+    disconnected = false;
+    failed = false;
+    code = 0;
+    initialGap = 0;
+    fifo.errors = 0;
+    fifo.overruns = 0;
+    fifo.underruns = 0;
+    fifo.discontinuities = 0;
+    appPid = target.pid;
+    appBirth = target.created;
+    boundEndpoint = target.id;
+    if (obsBus) {
+        if (!publisher->start(obsBus)) throw GraphError("OBS 通道已被占用或无法创建共享缓冲");
+        ready = running = true;
+        return;
+    }
+    if (isVirtual() && target.id.empty()) {
+        ready = true;
+        return;
+    }
+    opening = true;
+    worker = std::jthread([this, target = std::move(target)](std::stop_token stop) {
+        ComThread com;
+        try {
+            checked(com.hr);
+            wasapi(stop, target);
+        } catch (HRESULT hr) {
+            code = unsigned(hr);
+            failed = true;
+        } catch (...) {
+            code = unsigned(E_FAIL);
+            failed = true;
+        }
+        ready = running = opening = false;
+    });
+}
+
+void Port::wasapi(std::stop_token stop, const HardwareInfo& target) {
+    const bool capture = kind == Kind::source;
+    ComPtr<IAudioClient> client;
+    Handle process(target.pid
+                       ? OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, target.pid)
+                       : nullptr);
+    WORD channels = 2;
+    unsigned period = clockRate / 100; // fallback for process loopback
+    DWORD flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM |
+                  AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+    if (isApp()) {
+        if (!capture || !process.value || !target.created ||
+            describeApp(target.pid).created != target.created)
+            throw HRESULT(AUDCLNT_E_DEVICE_INVALIDATED);
+        checked(activateApp(target.pid, client.GetAddressOf(), stop));
+        flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
+    } else {
+        ComPtr<IMMDeviceEnumerator> enumerator;
+        checked(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_INPROC_SERVER,
+                                 IID_PPV_ARGS(&enumerator)));
+        const auto name = Text((target.id.empty() ? id : target.id).substr(prefix(kind).size()));
+        ComPtr<IMMDevice> device;
+        // Bind only to the exact saved endpoint. Never ask for the system default.
+        checked(enumerator->GetDevice(name.toWideCharPointer(), &device));
+        ComPtr<IMMEndpoint> endpoint;
+        checked(device.As(&endpoint));
+        EDataFlow flow;
+        checked(endpoint->GetDataFlow(&flow));
+        if (flow != (capture ? eCapture : eRender)) throw HRESULT(E_INVALIDARG);
+        if (isVirtual()) {
+            ComPtr<IPropertyStore> properties;
+            checked(device->OpenPropertyStore(STGM_READ, &properties));
+            if (endpointRole(properties.Get(), kind, property(properties.Get(), PKEY_Device_FriendlyName)) !=
+                EndpointRole::cableSend)
+                throw HRESULT(AUDCLNT_E_DEVICE_INVALIDATED);
+        }
+        checked(device->Activate(__uuidof(IAudioClient), CLSCTX_INPROC_SERVER, nullptr,
+                                 reinterpret_cast<void**>(client.GetAddressOf())));
+        WAVEFORMATEX* mix = nullptr;
+        checked(client->GetMixFormat(&mix));
+        channels = mix->nChannels == 1 ? 1 : 2;
+        CoTaskMemFree(mix);
+        REFERENCE_TIME duration{};
+        if (SUCCEEDED(client->GetDevicePeriod(&duration, nullptr)) && duration > 0 && duration <= 1000000)
+            period = unsigned((duration * clockRate + 9999999) / 10000000);
+        flags |= AUDCLNT_STREAMFLAGS_NOPERSIST;
+    }
+    WAVEFORMATEX format{WAVE_FORMAT_IEEE_FLOAT, channels, clockRate, DWORD(clockRate * channels * 4),
+                        WORD(channels * 4),     32,       0};
+    Handle event(CreateEventW(nullptr, FALSE, FALSE, nullptr));
+    if (!event.value) throw HRESULT(E_FAIL);
+    checked(client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, isApp() ? 0 : 300000, 0, &format, nullptr));
+    checked(client->SetEventHandle(event));
+    UINT32 size;
+    checked(client->GetBufferSize(&size));
+    if (size > 8192 || !size) throw HRESULT(E_FAIL);
+    ComPtr<IAudioCaptureClient> reader;
+    ComPtr<IAudioRenderClient> writer;
+    if (capture)
+        checked(client->GetService(IID_PPV_ARGS(&reader)));
+    else {
+        checked(client->GetService(IID_PPV_ARGS(&writer)));
+        fifo.discard();
+    }
+    AudioPriority priority;
+    fifo.setPeriod(period);
+    bool first = true;
+    if (stop.stop_requested()) return;
+    checked(client->Start());
+    ready = running = true;
+    opening = false;
+    unsigned timeouts = 0;
+    Pair frames[block];
+    while (!stop.stop_requested()) {
+        HANDLE events[]{event, process};
+        const auto wake = WaitForMultipleObjects(process.value ? 2 : 1, events, FALSE, 80);
+        if (process.value && (wake == WAIT_OBJECT_0 + 1 || WaitForSingleObject(process, 0) != WAIT_TIMEOUT))
+            throw HRESULT(AUDCLNT_E_DEVICE_INVALIDATED);
+        if (wake != WAIT_OBJECT_0) {
+            if (process.value && wake == WAIT_TIMEOUT) continue; // Paused application
+            if (++timeouts >= 20) throw HRESULT(AUDCLNT_E_DEVICE_INVALIDATED);
+            continue;
+        }
+        timeouts = 0;
+        if (capture) {
+            UINT32 next;
+            checked(reader->GetNextPacketSize(&next));
+            while (next && !stop.stop_requested()) {
+                BYTE* raw = nullptr;
+                DWORD status = 0;
+                UINT32 received{};
+                const auto result = reader->GetBuffer(&raw, &received, &status, nullptr, nullptr);
+                if (result == AUDCLNT_S_BUFFER_EMPTY) break;
+                checked(result);
+                const auto* data = reinterpret_cast<const float*>(raw);
+                if (status & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) {
+                    if (first)
+                        ++initialGap;
+                    else
+                        fifo.markDiscontinuity();
+                }
+                if (first && received) {
+                    fifo.setPeriod(std::max(period, received));
+                    first = false;
+                }
+                for (UINT32 i = 0; i < received; i += block) {
+                    const auto count = std::min(block, received - i);
+                    for (unsigned j = 0; j < count; ++j) {
+                        const auto k = (i + j) * channels;
+                        frames[j] = (!data || status & AUDCLNT_BUFFERFLAGS_SILENT)
+                                        ? Pair{}
+                                        : Pair{data[k], data[k + channels - 1]};
+                    }
+                    fifo.push(frames, count);
+                }
+                checked(reader->ReleaseBuffer(received));
+                checked(reader->GetNextPacketSize(&next));
+            }
+        } else {
+            UINT32 padding;
+            checked(client->GetCurrentPadding(&padding));
+            if (padding >= size) continue;
+            const auto count = size - padding;
+            BYTE* bytes = nullptr;
+            checked(writer->GetBuffer(count, &bytes));
+            const bool mute = !ready || panic;
+            auto* samples = reinterpret_cast<float*>(bytes);
+            if (mute)
+                fifo.discard();
+            else
+                for (UINT32 i = 0; i < count; i += block) {
+                    const auto len = std::min(block, count - i);
+                    fifo.take(frames, len);
+                    for (unsigned j = 0; j < len; ++j) {
+                        const auto [l, r] = frames[j];
+                        if (channels == 1)
+                            samples[i + j] = .5f * (l + r);
+                        else {
+                            samples[2 * (i + j)] = l;
+                            samples[2 * (i + j) + 1] = r;
+                        }
+                    }
+                }
+            checked(writer->ReleaseBuffer(count, mute ? AUDCLNT_BUFFERFLAGS_SILENT : 0));
+        }
+    }
+    client->Stop();
+}
+
+Devices::~Devices() {
+    stopAll();
+}
+void Devices::closeBridge() {
+    bridge.request_stop();
+    if (bridge.joinable()) bridge.join();
+    connected = false;
+    launching = false;
+    bridgeFailed = false;
+    for (auto& p : virtuals)
+        if (p) p->running = false;
+}
+void Devices::closeIdleBridge() {
+    if (!bridge.joinable()) return;
+    for (auto& p : virtuals)
+        if (p && p->ready) return;
+    closeBridge();
+}
+void Devices::stopAll() {
+    holdAll();
+    live = false;
+}
+void Devices::holdAll() {
+    for (auto& [id, port] : ports) port->ready = false;
+    closeBridge();
+    for (auto& [id, port] : ports) port->shutdown();
+}
+void Devices::hold(const Id& id) {
+    if (!live || !selected.contains(id) || !ports.contains(id)) throw GraphError("设备尚未绑定");
+    auto& port = ports.at(id);
+    port->shutdown();
+    port->failed = false;
+    if (port->isVirtual() && backend != Backend::banana) closeIdleBridge();
+}
+
+std::shared_ptr<Port> Devices::bind(const Id& id, Kind kind) {
+    if (id.size() > 2048) throw GraphError("无效的设备标识");
+    if (auto it = ports.find(id); it != ports.end()) {
+        if (it->second->kind != kind) throw GraphError("设备方向不匹配");
+        return it->second;
+    }
+    auto port = std::make_shared<Port>(id, kind, panic);
+    if (port->isVirtual()) {
+        if (kind != direction(port->index)) throw GraphError("虚拟声卡方向不匹配");
+    } else if (port->obsBus) {
+        if (kind != Kind::destination) throw GraphError("OBS 只能用作输出");
+    } else if (port->isApp() || id == "unbound:process:1" || id == "unbound:process:2") {
+        if (kind != Kind::source || id == "process:") throw GraphError("进程只能用作输入");
+    } else if (id != (kind == Kind::source ? "unbound:input" : "unbound:output") &&
+               !id.starts_with(prefix(kind)))
+        throw GraphError("设备标识不匹配");
+    ports.emplace(id, port);
+    return port;
+}
+
+void Devices::activate(const Graph& graph, Backend mode) {
+    std::set<Id> next;
+    for (auto& n : graph.nodes)
+        if (n.kind != Kind::mixer) next.insert(n.device);
+    if (live && mode != backend) stopAll();
+    if (backend != mode) {
+        backend = mode;
+        bananaError = 0;
+        for (auto& p : virtuals)
+            if (p) {
+                p->inputRate = clockRate;
+                p->fifo.setPeriod(block);
+                p->boundEndpoint.clear();
+                p->disconnected = p->failed = false;
+            }
+    }
+    for (auto& [id, p] : ports)
+        if (!next.contains(id) && selected.contains(id)) p->shutdown();
+    if (backend != Backend::banana || !std::any_of(next.begin(), next.end(), [](const Id& id) {
+            return id.starts_with("play:") || id.starts_with("mic:");
+        }))
+        closeIdleBridge();
+    selected = std::move(next);
+    live = true;
+    for (auto it = ports.begin(); it != ports.end();) {
+        if (!selected.contains(it->first) && !it->second->isVirtual())
+            it = ports.erase(it);
+        else
+            ++it;
+    }
+}
+
+const HardwareInfo* Devices::cable() const {
+    const HardwareInfo* found = nullptr;
+    for (const auto& d : hardware)
+        if (d.role == EndpointRole::cableSend && d.kind == Kind::destination) {
+            if (found) return nullptr;
+            found = &d;
+        }
+    return found;
+}
+
+std::vector<HardwareInfo> appEndpoints(const std::vector<AppTarget>& apps,
+                                       const std::vector<HardwareInfo>& previous,
+                                       const std::set<Id>& selected) {
+    std::vector<HardwareInfo> result;
+    std::map<Id, unsigned> occurrences;
+    for (const auto& app : apps) ++occurrences[Text(app.image.c_str()).toLowerCase().toStdString()];
+    for (const auto& app : apps) {
+        const Text path(app.image.c_str());
+        const auto key = path.toLowerCase().toStdString();
+        const Id base = "process:" + key;
+        const Id instance = base + "|" + std::to_string(app.pid) + "-" + std::to_string(app.created);
+        // Launching or closing a second instance must not interrupt an
+        // existing binding, or silently divert it to another process.
+        const bool incumbent = selected.contains(base) &&
+                               std::any_of(previous.begin(), previous.end(), [&](const HardwareInfo& d) {
+                                   return d.id == base && d.pid == app.pid && d.created == app.created;
+                               });
+        const Id& id =
+            selected.contains(instance) || (occurrences.at(key) > 1 && !incumbent) ? instance : base;
+        if (id.size() > 2048) continue;
+        auto label = File(path).getFileName();
+        if (occurrences.at(key) > 1) label += Text::fromUTF8(" · ") + Text(int(app.pid));
+        result.push_back({id, Kind::source, label, EndpointRole::regular, app.pid, app.created, app.playing});
+    }
+    return result;
+}
+
+void Devices::refresh() {
+    auto physical = enumerate();
+    hasBanana = bananaInstalled();
+    auto apps = discoverApps();
+    if (live) {
+        for (const auto& [id, p] : ports) {
+            if (!p->isApp() || !p->appPid || (!p->ready && !p->opening)) continue;
+            // A minimized or paused background player can temporarily lose
+            // both its window and its WASAPI session. Retain the original
+            // process only while its verified creation time still matches.
+            if (std::none_of(apps.begin(), apps.end(), [&](const auto& a) { return a.pid == p->appPid; })) {
+                auto app = describeApp(p->appPid);
+                if (app.pid && app.created == p->appBirth) apps.push_back(std::move(app));
+            }
+        }
+    }
+    auto appDevices = appEndpoints(apps, hardware, selected);
+    hardware = std::move(physical);
+    for (auto& d : appDevices) hardware.push_back(std::move(d));
+    WCHAR path[512]{};
+    installed = QueryDosDeviceW(L"KotoaAudioBridge", path, 512) != 0;
+    if (!live) return;
+    for (auto& [id, port] : ports) {
+        if (port->obsBus || (port->isVirtual() && backend != Backend::cable)) continue;
+        const bool online = port->isVirtual()
+                                ? (port->index == 4 && cable() &&
+                                   (port->boundEndpoint.empty() || port->boundEndpoint == cable()->id))
+                                : std::any_of(hardware.begin(), hardware.end(), [&](auto& d) {
+                                      return id == d.id && !d.managed(backend) &&
+                                             (!d.pid || !port->appPid ||
+                                              (d.pid == port->appPid && d.created == port->appBirth));
+                                  });
+        if (!online && !id.starts_with("unbound:")) {
+            if (port->ready || port->opening || port->failed) port->shutdown();
+            port->failed = false;
+            port->disconnected = true;
+        }
+    }
+    const bool missing =
+        (backend == Backend::native && !installed) || (backend == Backend::banana && !hasBanana);
+    if (bridgeFailed.exchange(false) || missing) {
+        closeBridge();
+        for (auto& p : virtuals)
+            if (p) {
+                p->shutdown();
+                if (missing) {
+                    p->failed = false;
+                    p->disconnected = true;
+                }
+            }
+    }
+}
+
+void Devices::resume(const Id& id) {
+    if (!live || !selected.contains(id) || !ports.contains(id)) throw GraphError("设备尚未绑定");
+    auto& port = ports.at(id);
+    if (port->obsBus) {
+        port->resume();
+    } else if (!port->isVirtual()) {
+        auto it = std::find_if(hardware.begin(), hardware.end(), [&](auto& d) { return d.id == id; });
+        if (it == hardware.end()) throw GraphError("设备或进程已断开");
+        if (it->managed(backend)) throw GraphError("该端点由当前虚拟后端管理，请改用虚拟设备");
+        port->resume(*it);
+    } else if (backend == Backend::cable) {
+        if (port->index != 4 || !cable()) throw GraphError("未检测到唯一的标准 VB-CABLE 播放端");
+        port->resume(*cable());
+    } else {
+        if (backend == Backend::native && !installed) throw GraphError("未检测到 Kotoa 驱动");
+        if (backend == Backend::banana && (!hasBanana || port->index % 4 >= 2))
+            throw GraphError("需要安装 Voicemeeter Banana，仅支持两路输入和两路输出");
+        if (bridgeFailed) closeBridge();
+        if (!bridge.joinable()) {
+            for (int i = 0; i < 8; ++i) virtuals[i] = bind(virtualId(i), direction(i));
+            bananaError = 0;
+            launching = backend == Backend::banana;
+            port->resume();
+            bridge = std::jthread([this](std::stop_token stop) {
+                if (backend == Backend::banana)
+                    runBanana(stop);
+                else
+                    runBridge(stop);
+            });
+            return;
+        }
+        port->resume();
+    }
+}
+
+Value Devices::status() const {
+    auto list = array();
+    auto row = [&](const HardwareInfo& info, bool online, bool active = false) {
+        const auto it = ports.find(info.id);
+        const bool used = it != ports.end() && selected.contains(info.id);
+        const Port* p = used ? it->second.get() : nullptr;
+        const bool ready = p && p->ready;
+        auto item = object({{"id", Text(info.id)},
+                            {"kind", kindName(info.kind)},
+                            {"name", info.name},
+                            {"state", !online                    ? "offline"
+                                      : (live && used && !ready) ? "guarded"
+                                                                 : "online"},
+                            {"active", p && p->running && ready}});
+        if (online && info.usableDefault(backend)) put(item, "systemDefault", true);
+        if (info.pid) {
+            put(item, "pid", int(info.pid));
+            put(item, "playing", info.playing);
+        }
+        if (info.id.starts_with("obs:")) {
+            put(item, "listening", active);
+            if (ready)
+                put(item, "detail",
+                    Text::fromUTF8(active ? "OBS 音频源已连接" : "等待 OBS 添加同编号的 Kotoa 音频源"));
+        }
+        if (p) {
+            if (!ready && p->startupError.isNotEmpty())
+                put(item, "detail", p->startupError);
+            else if (p->isVirtual() && backend == Backend::banana && p->failed && bananaError)
+                put(item, "detail", Text::fromUTF8(bananaMessage(bananaError)));
+            else if (p->failed)
+                put(item, "detail", Text::fromUTF8("打开失败 · 0x") + Text::toHexString(int(p->code.load())));
+            else if (p->opening || (p->isVirtual() && launching && ready))
+                put(item, "detail", Text::fromUTF8("连接中"));
+            else if (p->disconnected && online && !ready)
+                put(item, "detail", Text::fromUTF8("已重连 · 安全静音中"));
+            put(item, "fill", int(p->fifo.fill()));
+            put(item, "drift", p->fifo.correction.load());
+            put(item, "drops", int(p->fifo.errors.load()));
+            put(item, "underruns", int(p->fifo.underruns.load()));
+            put(item, "overruns", int(p->fifo.overruns.load()));
+            put(item, "gaps", int(p->fifo.discontinuities.load()));
+            put(item, "initialGaps", int(p->initialGap.load()));
+        }
+        list.append(item);
+    };
+    for (int i = 0; i < 8; ++i) {
+        if (backend == Backend::cable && i == 4)
+            row({virtualId(i), direction(i), Text::fromUTF8("VB-CABLE · CABLE Output")}, cable() != nullptr);
+        else if (backend == Backend::banana && i % 4 < 2)
+            row({virtualId(i), direction(i),
+                 i == 0   ? "Voicemeeter Input"
+                 : i == 1 ? "Voicemeeter AUX Input"
+                 : i == 4 ? "Voicemeeter Out B1"
+                          : "Voicemeeter Out B2"},
+                hasBanana);
+        else if (backend == Backend::native)
+            row({virtualId(i), direction(i), Text(i < 4 ? "Kotoa Play " : "Kotoa Mic ") + Text(i % 4 + 1)},
+                installed);
+    }
+    for (int i = 1; i <= int(obslink::buses); ++i)
+        row({"obs:" + std::to_string(i), Kind::destination, "OBS " + Text(i)}, true,
+            obslink::Publisher::listening(i));
+    for (const auto& d : hardware)
+        if (!d.managed(backend))
+            row(d, true);
+        else if (selected.contains(d.id))
+            row(d, false);
+    return object({{"type", "devices"},
+                   {"devices", list},
+                   {"driver", installed},
+                   {"cable", cable() != nullptr},
+                   {"banana", hasBanana},
+                   {"processCapture", supportsAppAudio()},
+                   {"bananaConnected", backend == Backend::banana && connected.load()}});
+}
+// Persist the last open ports, not just the graph. A user-stopped endpoint
+// must stay stopped. Never substitute a new process with the same executable.
+Value Devices::startupState() const {
+    Value open = array();
+    for (const auto& id : selected) {
+        const auto& p = ports.at(id);
+        if (!p->ready && !p->opening) continue;
+        open.append(object({{"id", Text(id)},
+                            {"endpoint", Text(p->boundEndpoint)},
+                            {"pid", int(p->appPid)},
+                            {"created", Text(juce::int64(p->appBirth))}}));
+    }
+    return object({{"backend", int(backend)}, {"open", open}});
+}
+void Devices::restore(const Value& previous) {
+    const auto* open = previous["open"].getArray();
+    if (!previous.isVoid() && (!open || int(previous["backend"]) != int(backend))) return;
+    for (const auto& id : selected) {
+        if (id.starts_with("unbound:")) continue;
+        if (!open) {
+            // Initial setup / 0.2 migration. Sending to a virtual mic or OBS
+            // and capturing an application require a first explicit connection.
+            if (!id.starts_with("capture:") && !id.starts_with("render:")) continue;
+        } else {
+            const auto it =
+                std::find_if(open->begin(), open->end(), [&](const Value& v) { return str(v["id"]) == id; });
+            if (it == open->end()) continue;
+            if (id.starts_with("process:") &&
+                std::none_of(hardware.begin(), hardware.end(), [&](const HardwareInfo& d) {
+                    return d.id == id && int(d.pid) == int((*it)["pid"]) &&
+                           Text(juce::int64(d.created)) == (*it)["created"].toString();
+                }))
+                continue;
+            if (backend == Backend::cable && id == "mic:1" &&
+                (!cable() || cable()->id != str((*it)["endpoint"])))
+                continue;
+        }
+        try {
+            resume(id);
+        } catch (const GraphError& error) {
+            // Missing or occupied endpoint. Keep other paths running.
+            ports.at(id)->startupError = Text::fromUTF8(error.what());
+        }
+    }
+}
+unsigned Devices::errors() const {
+    unsigned total = backend == Backend::native && connected ? driverDrops.load() : 0;
+    if (live)
+        for (const auto& [id, p] : ports)
+            if (selected.contains(id)) total += p->fifo.errors;
+    return total;
+}
+
+void Devices::runBridge(std::stop_token stop) {
+    const auto fail = [&](DWORD code) {
+        for (auto& port : virtuals) {
+            if (port->ready.exchange(false)) {
+                port->code = code;
+                port->failed = true;
+            }
+            port->running = false;
+        }
+        connected = false;
+        bridgeFailed = true;
+    };
+    Handle device(CreateFileW(L"\\\\.\\KotoaAudioBridge", GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+    PeriodicClock timer;
+    if (device.value == INVALID_HANDLE_VALUE || !timer.start()) {
+        fail(GetLastError());
+        return;
+    }
+    AudioPriority priority;
+    connected = true;
+    transport::Packet packet{};
+    Pair data[block];
+    while (!stop.stop_requested() && timer.wait()) {
+        packet.protocol = transport::version;
+        packet.enabled = 0;
+        for (int i = 0; i < 8; ++i) {
+            auto& p = *virtuals[i];
+            if (p.ready && (i < 4 || !panic)) packet.enabled |= 1u << i;
+            if (i < 4) continue;
+            if (p.flushOutput.exchange(false)) p.fifo.discard();
+            if (!(packet.enabled & (1u << i)) || !p.running) {
+                p.fifo.discard();
+                std::fill_n(packet.mic[i - 4], block, transport::Frame{});
+                continue;
+            }
+            p.fifo.take(data, block);
+            for (unsigned j = 0; j < block; ++j)
+                packet.mic[i - 4][j] = {short(data[j].l * 32767), short(data[j].r * 32767)};
+        }
+        DWORD length = 0;
+        if (!DeviceIoControl(device, transport::exchange, &packet, sizeof(packet), &packet, sizeof(packet),
+                             &length, nullptr)) {
+            fail(GetLastError());
+            return;
+        }
+        if (length != sizeof(packet) || packet.protocol != transport::version) {
+            fail(ERROR_INVALID_DATA);
+            return;
+        }
+        driverDrops = packet.drops;
+        for (int i = 0; i < 8; ++i) {
+            auto& p = *virtuals[i];
+            p.running = !!(packet.running & (1u << i));
+            if (i >= 4 || !p.ready) continue;
+            for (unsigned j = 0; j < block; ++j) {
+                const auto [l, r] = packet.play[i][j];
+                data[j] = {l / 32768.f, r / 32768.f};
+            }
+            p.fifo.push(data, block);
+        }
+    }
+    connected = false;
+    if (!stop.stop_requested()) fail(ERROR_TIMEOUT);
+}
+} // namespace kotoa

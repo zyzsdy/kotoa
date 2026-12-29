@@ -1,0 +1,652 @@
+import { tr, hostText } from './i18n'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  Activity,
+  ArrowRight,
+  AudioLines,
+  Check,
+  Copy,
+  FilePlus2,
+  FolderSearch,
+  ListFilter,
+  PencilLine,
+  Play,
+  Plus,
+  Power,
+  RefreshCw,
+  Save,
+  Search,
+  SlidersHorizontal,
+  Trash2,
+  X,
+} from 'lucide-react'
+import { native, send } from './bridge'
+import { NodeIcon, openEffect, rename, Resume, tint } from './Controls'
+import { WireOptions } from './Inspector'
+import {
+  nameOf,
+  incoming,
+  isNative,
+  isVirtual,
+  isProcess,
+  isObs,
+  backendNames,
+  layoutText,
+  nodeOf,
+  stock,
+  type Effect,
+  type Track,
+} from './model'
+import { Connections } from './Connections'
+import {
+  addEffect,
+  addNode,
+  bypass,
+  close,
+  connect,
+  createScene,
+  deleteScene,
+  edit,
+  focus,
+  locked,
+  manageSlot,
+  menu,
+  patch,
+  promptText,
+  read,
+  removeSelected,
+  select,
+  switchTo,
+  updateNode,
+  useHealth,
+  useStudio,
+} from './studio'
+
+function AddMenu() {
+  const s = useStudio()
+  const [tab, setTab] = useState<'virtual' | 'physical' | 'process'>('physical')
+  const [filter, setFilter] = useState('')
+  const devices = s.devices.filter(
+    (d) =>
+      (isObs(d.id) || isVirtual(d.id) ? 'virtual' : isProcess(d.id) ? 'process' : 'physical') === tab &&
+      (d.name + ' ' + (d.pid ?? '')).toLowerCase().includes(filter.toLowerCase()),
+  )
+  return (
+    <>
+      <button className="menu-row emphasize" disabled={locked(s)} onClick={() => addNode()}>
+        <SlidersHorizontal />
+        {tr('新建混音器')}
+        <Plus />
+      </button>
+      <div className="seg fluid">
+        {(['physical', 'process', 'virtual'] as const).map((key, i) => (
+          <button
+            key={key}
+            className={tab === key ? 'active' : ''}
+            onClick={() => {
+              setTab(key)
+              setFilter('')
+            }}
+          >
+            {[tr('物理设备'), tr('应用进程'), tr('虚拟 / OBS')][i]}
+          </button>
+        ))}
+      </div>
+      {tab !== 'virtual' && (
+        <label className="search">
+          <Search size={15} />
+          <input
+            placeholder={tab === 'process' ? tr('搜索应用名称或 PID') : tr('搜索 WASAPI 设备')}
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+        </label>
+      )}
+      {tab === 'process' && (
+        <p>
+          {s.processCapture
+            ? tr('捕获所选进程及其子进程。原应用仍会正常播放。')
+            : tr('需要 Windows 版本 20348 或更高。')}
+        </p>
+      )}
+      {!devices.length && (
+        <p>
+          {filter
+            ? tr('没有匹配项')
+            : native
+              ? tr('未发现可用来源，请先启动应用或检查连接。')
+              : tr('请在 Windows 客户端中选择设备或应用。')}
+        </p>
+      )}
+      {(['source', 'destination'] as const).map((kind) => {
+        const list = devices.filter((d) => d.kind === kind)
+        return !list.length ? null : (
+          <div key={kind}>
+            <h4>
+              {kind === 'source'
+                ? tab === 'virtual'
+                  ? tr('来源 · 应用选择此扬声器')
+                  : tab === 'process'
+                    ? tr('来源 · 应用音频')
+                    : tr('来源 · 录音设备')
+                : tab === 'virtual'
+                  ? tr('目的地 · 虚拟麦克风与 OBS 插件')
+                  : tr('目的地 · 播放设备')}
+            </h4>
+            {list.map((d) => {
+              const count = s.scene.nodes.filter((n) => n.device === d.id).length
+              return (
+                <button
+                  key={d.id}
+                  className="menu-row"
+                  title={d.pid ? d.id.slice(8) : d.name}
+                  disabled={locked(s)}
+                  onClick={() => addNode(d)}
+                >
+                  <i className={'led ' + (d.state === 'online' ? '' : 'off')} />
+                  <span>{d.name}</span>
+                  {d.pid && <small>{d.playing ? tr('播放中') : 'PID ' + d.pid}</small>}
+                  {count > 0 && (
+                    <small>
+                      {tr('引用 ×')}
+                      {count}
+                    </small>
+                  )}
+                  <Plus />
+                </button>
+              )
+            })}
+          </div>
+        )
+      })}
+      {tab === 'virtual' && (
+        <button className="full" onClick={(e) => menu({ kind: 'connections' }, e.currentTarget)}>
+          {tr('设置后端与 OBS 插件')}
+        </button>
+      )}
+      {native && tab === 'process' && (
+        <button className="full" onClick={() => send('refresh')}>
+          <RefreshCw size={13} />
+          {tr('刷新应用')}
+        </button>
+      )}
+      <small>{tr('添加仅在画布上建立引用。设备未连接时保留接线。')}</small>
+    </>
+  )
+}
+function SceneMenu() {
+  const s = useStudio()
+  return (
+    <>
+      <h4>{tr('本地场景')}</h4>
+      {s.scenes.map((scene) => (
+        <div className="scene-entry" key={scene.id}>
+          <button className="menu-row" onClick={() => (scene.id === s.scene.id ? close() : switchTo(scene))}>
+            <AudioLines />
+            <span>{nameOf(scene)}</span>
+            {scene.id === s.scene.id && <Check />}
+          </button>
+          <button
+            className="icon remove"
+            disabled={locked(s)}
+            title={tr('删除场景')}
+            aria-label={tr('删除场景「{0}」', nameOf(scene))}
+            onClick={() => deleteScene(scene)}
+          >
+            <Trash2 size={14} />
+          </button>
+        </div>
+      ))}
+      <hr />
+      <button className="menu-row" onClick={() => createScene(false)}>
+        <FilePlus2 />
+        {tr('新建场景')}
+      </button>
+      <button className="menu-row" onClick={() => createScene(true)}>
+        <Save />
+        {tr('另存为副本')}
+      </button>
+      <button
+        className="menu-row"
+        disabled={locked(s)}
+        onClick={() =>
+          promptText(tr('场景名称'), nameOf(s.scene), (name) =>
+            edit((scene) => {
+              scene.name = name
+              scene.preset = false
+            }),
+          )
+        }
+      >
+        <PencilLine />
+        {tr('重命名场景')}
+      </button>
+      <small>{tr('保存在本机，每次更改后自动保存。')}</small>
+    </>
+  )
+}
+function Context({ n, id }: { n: Track; id?: string }) {
+  const s = useStudio()
+  const p = n.slots.find((f) => f.id === id)
+  if (p)
+    return (
+      <>
+        <h4>{nameOf(p)}</h4>
+        <button className="menu-row" onClick={(e) => openEffect(n, p.id, e.currentTarget)}>
+          <SlidersHorizontal />
+          {isNative(p) ? tr('打开插件窗口') : tr('效果器详情')}
+        </button>
+        <button
+          className="menu-row"
+          onClick={() => {
+            bypass(n.id, p.id)
+            close()
+          }}
+        >
+          <Power />
+          {p.bypass ? tr('启用') : tr('旁通')}
+        </button>
+        <button
+          className="menu-row"
+          disabled={locked(s)}
+          onClick={(e) => menu({ kind: 'plugins', node: n.id, replace: p.id }, e.currentTarget)}
+        >
+          <RefreshCw />
+          {tr('替换插件')}
+        </button>
+        <button className="menu-row red" disabled={locked(s)} onClick={() => manageSlot(p.id)}>
+          <Trash2 />
+          {tr('移除插件')}
+        </button>
+      </>
+    )
+  return (
+    <>
+      <h4>{nameOf(n)}</h4>
+      <button className="menu-row" disabled={locked(s)} onClick={() => rename(n)}>
+        <PencilLine />
+        {tr('重命名')}
+      </button>
+      {n.kind === 'mixer' ? (
+        <>
+          <button
+            className="menu-row"
+            disabled={locked(s)}
+            onClick={(e) => menu({ kind: 'plugins', node: n.id }, e.currentTarget)}
+          >
+            <Plus />
+            {tr('添加插件')}
+          </button>
+          <button
+            className="menu-row"
+            disabled={locked(s)}
+            onClick={() => {
+              updateNode(n.id, { compact: !n.compact })
+              close()
+            }}
+          >
+            <SlidersHorizontal />
+            {n.compact ? tr('竖向推子') : tr('紧凑横向推子')}
+          </button>
+        </>
+      ) : (
+        <button className="menu-row" disabled={locked(s)} onClick={() => addNode(undefined, n)}>
+          <Copy />
+          {tr('再次引用此设备')}
+        </button>
+      )}
+      <button
+        className="menu-row red"
+        disabled={locked(s)}
+        onClick={() => {
+          select([n.id])
+          removeSelected()
+        }}
+      >
+        <Trash2 />
+        {tr('移除节点')}
+      </button>
+    </>
+  )
+}
+
+function SearchEffects({ node, replace }: { node: string; replace?: string }) {
+  const s = useStudio()
+  const [query, setQuery] = useState('')
+  const [onlySide, setOnlySide] = useState(false)
+  const match = (e: Effect) =>
+    (!onlySide || !!e.buses.length) &&
+    [nameOf(e), e.vendor, isNative(e) ? e.category : tr(e.category), isNative(e) ? 'VST3' : tr('内置')]
+      .join(' ')
+      .toLowerCase()
+      .includes(query.trim().toLowerCase())
+  const list = [...stock, ...s.catalog].filter(match)
+  return (
+    <>
+      <div className="flex">
+        <h3>{replace ? tr('替换插件') : tr('添加效果器')}</h3>
+        <span className="spacer" />
+        <button className={onlySide ? 'chip selected' : 'chip'} onClick={() => setOnlySide(!onlySide)}>
+          <ListFilter size={13} />
+          {tr('仅侧链')}
+        </button>
+      </div>
+      <label className="search">
+        <Search size={15} />
+        <input
+          autoFocus
+          value={query}
+          placeholder={tr('名称、厂商或分类')}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+      </label>
+      <div className="catalog">
+        {list.map((e) => (
+          <button
+            key={e.type}
+            className="menu-row effect-choice"
+            disabled={locked(s)}
+            onClick={() => addEffect(node, e, replace)}
+          >
+            <AudioLines />
+            <span>
+              <b>{nameOf(e)}</b>
+              <small>
+                {e.vendor} · {isNative(e) ? e.category : tr(e.category)}
+              </small>
+            </span>
+            {!!e.buses.length && <em>SC</em>}
+            <small>{isNative(e) ? 'VST3' : tr('内置')}</small>
+          </button>
+        ))}
+        {!list.length && <p>{tr('没有匹配的效果器。')}</p>}
+      </div>
+      <hr />
+      <button
+        className="full"
+        disabled={!native || !!s.scanning || s.safe || !s.folders.length}
+        onClick={() => send('scan')}
+      >
+        <FolderSearch size={14} />
+        {s.scanning ? tr('扫描中…') : tr('扫描本机 VST3 效果器')}
+      </button>
+      <small>
+        {!native
+          ? tr('浏览器预览不加载原生插件')
+          : s.safe
+            ? tr('安全模式已停用第三方插件')
+            : hostText(s.scanning) ||
+              tr('扫描目录 {0} 个 · ', s.folders.length) +
+                s.catalog.length +
+                tr(' 个效果器') +
+                (s.failures ? ' · ' + s.failures + tr(' 个模块未加载') : '')}
+      </small>
+    </>
+  )
+}
+function Settings({ node: n, id }: { node: Track; id: string }) {
+  const p = n.slots.find((f) => f.id === id)!
+  return (
+    <>
+      <h3>{nameOf(p)}</h3>
+      <p>
+        {p.vendor} · {isNative(p) ? p.category : tr(p.category)}
+      </p>
+      <p>
+        {(
+          {
+            eq: tr('80 Hz 一阶高通，衰减人声低频振动。'),
+            gate: tr('低于约 −46 dBFS 时平滑关闭噪声门。'),
+            duck: tr('将人声接到左侧辅助输入后，讲话时自动降低音乐音量。未接线时检测主路。'),
+            limit: tr('以 −1 dBFS 为峰值上限，左右声道联动。'),
+            width: tr('将立体声的侧向分量增加 20%。'),
+          } as Record<string, string>
+        )[p.type] || tr('请在 Windows 客户端中打开此插件。')}
+      </p>
+      <button className="full" onClick={() => bypass(n.id, p.id)}>
+        <Power size={14} />
+        {p.bypass ? tr('启用') : tr('旁通')}
+      </button>
+    </>
+  )
+}
+function Health() {
+  const s = useStudio()
+  const h = useHealth()
+  const latency = s.scene.nodes
+    .flatMap((n) => n.slots.map((p) => ({ n, p, samples: s.samples[p.id] || 0 })))
+    .sort((a, b) => b.samples - a.samples)
+  return (
+    <>
+      <h3>
+        <Activity size={16} />
+        {tr('引擎与设备')}
+      </h3>
+      {s.safe && (
+        <div className="notice aux-note">
+          <b>{tr('安全模式 · 第三方插件已旁通')}</b>
+          <small>{tr('保留了插件参数和连线。排除异常插件后正常退出并重新启动即可恢复加载。')}</small>
+        </div>
+      )}
+      <div className="notice">
+        <small>
+          {native
+            ? tr('仅使用指定的设备。设备断开后不会切换至其他扬声器。')
+            : tr('本页可以编辑和保存场景。请使用 Kotoa.exe 处理声音。')}
+        </small>
+      </div>
+      <h4>{tr('主时钟 · 内部 48 kHz')}</h4>
+      <div className="setting">
+        {tr('音频线程占用')}
+        <code>{h.cpu.toFixed(1)}%</code>
+      </div>
+      <div className="setting">
+        {tr('调度延迟 / 总异常')}
+        <code>
+          {h.late} / {h.drops}
+        </code>
+      </div>
+      <button className="full" onClick={(e) => menu({ kind: 'connections' }, e.currentTarget)}>
+        {tr('音频连接 ·')} {backendNames[s.scene.backend]} <ArrowRight size={13} />
+      </button>
+      {h.clip && (
+        <button className="full danger" onClick={() => send('clearClip', { id: '' })}>
+          {tr('清除全部削波指示')}
+        </button>
+      )}
+      <h4>{tr('插件延迟')}</h4>
+      {s.latencyChanged && (
+        <div className="notice aux-note">
+          <b>{tr('插件报告的延迟已改变')}</b>
+          <small>{tr('重新对齐会保存效果器参数并重建当前处理图。')}</small>
+          <button disabled={locked(s)} onClick={() => send('rebuild')}>
+            {tr('重新对齐')}
+          </button>
+        </div>
+      )}
+      {latency.map(({ n, p, samples }) => (
+        <button
+          className="menu-row"
+          key={p.id}
+          style={tint(n.color)}
+          onClick={() => {
+            patch({ liveView: false })
+            focus(n.id)
+          }}
+        >
+          <NodeIcon node={n} />
+          <span>{nameOf(p)}</span>
+          <code>{samples} smp</code>
+        </button>
+      ))}
+      <h4>{tr('已引用设备')}</h4>
+      {s.devices
+        .filter((d) => s.scene.nodes.some((n) => n.device === d.id))
+        .map((d) => (
+          <div className="device-detail" key={d.id}>
+            <b>{d.name}</b>
+            <small>
+              {hostText(d.detail || '') ||
+                (d.state === 'online'
+                  ? tr('已连接')
+                  : d.state === 'guarded'
+                    ? tr('安全静音中')
+                    : tr('未连接'))}
+            </small>
+            {d.fill !== undefined && !isObs(d.id) && (
+              <small>
+                {tr('缓冲')} {d.fill} {tr('帧 · 校正')} {d.drift} ppm
+                <br />
+                {tr('欠载')} {d.underruns ?? 0} {tr('· 溢出')} {d.overruns ?? 0} {tr('· 断流')} {d.gaps ?? 0}
+                {!!d.initialGaps && tr(' · 首包标记 ') + d.initialGaps}
+              </small>
+            )}
+            {native && d.state === 'guarded' && <Resume device={d} />}
+          </div>
+        ))}
+      <small>{tr('主路和侧链在汇合处自动对齐。引擎路径延迟不含设备缓冲。')}</small>
+    </>
+  )
+}
+
+export function Menus() {
+  const s = useStudio()
+  const m = s.menu
+  const el = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const node = el.current
+    if (!node || !m) return
+    const position = () => {
+      const w = node.offsetWidth,
+        h = node.offsetHeight
+      node.style.left = Math.max(8, Math.min(m.x, innerWidth - w - 8)) + 'px'
+      node.style.top = Math.max(8, Math.min(m.y, innerHeight - h - 8)) + 'px'
+    }
+    position()
+    const observer = new ResizeObserver(position)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [m])
+  useEffect(() => {
+    const outside = (e: Event) => {
+      if (!el.current?.contains(e.target as Element) && read().menu) patch({ menu: undefined })
+    }
+    document.addEventListener('pointerdown', outside, true)
+    return () => document.removeEventListener('pointerdown', outside, true)
+  }, [])
+  if (!m) return null
+  const content = () => {
+    switch (m.kind) {
+      case 'add':
+        return <AddMenu />
+      case 'scenes':
+        return <SceneMenu />
+      case 'health':
+        return <Health />
+      case 'connections':
+        return <Connections />
+      case 'plugins':
+        return <SearchEffects node={m.node} replace={m.replace} />
+      case 'context':
+        return <Context n={nodeOf(s.scene, m.node)} id={m.slot} />
+      case 'settings':
+        return <Settings node={nodeOf(s.scene, m.node)} id={m.slot} />
+      case 'wire': {
+        const w = s.scene.wires.find((t) => t.id === m.id)
+        return (
+          w && (
+            <>
+              <h3>{tr('连线取点位置')}</h3>
+              <WireOptions wire={w} />
+            </>
+          )
+        )
+      }
+      case 'aux': {
+        const n = nodeOf(s.scene, m.wire.to)
+        const p = n.slots.find((f) => f.id === m.wire.plugin)!
+        return (
+          <>
+            <h3>{tr('选择侧链总线')}</h3>
+            <p>{nameOf(p)}</p>
+            {p.buses.map((b) => {
+              const count = incoming(s.scene, n.id).filter(
+                (w) => w.plugin === p.id && w.bus === b.index,
+              ).length
+              return (
+                <button
+                  key={b.index}
+                  className="menu-row"
+                  onClick={() => {
+                    close()
+                    connect({ ...m.wire, bus: b.index }, m)
+                  }}
+                >
+                  <Play />
+                  {b.name} · {layoutText(b.channels)} · {count ? count + tr(' 路已连接') : tr('空闲')}
+                  <ArrowRight />
+                </button>
+              )
+            })}
+          </>
+        )
+      }
+    }
+  }
+  return (
+    <div ref={el} role="dialog" className={'popover ' + m.kind} key={m.kind}>
+      {content()}
+    </div>
+  )
+}
+
+export function Dialog() {
+  const d = useStudio().dialog
+  const input = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    input.current?.select()
+  }, [d])
+  if (!d) return null
+  return (
+    <div
+      className="shade"
+      onPointerDown={(e) => {
+        if (e.target === e.currentTarget) close()
+      }}
+    >
+      <form
+        className="dialog"
+        role="dialog"
+        aria-modal="true"
+        onSubmit={(e) => {
+          e.preventDefault()
+          const value = input.current?.value.trim()
+          if (d.kind === 'prompt' && !value) return
+          close()
+          if (d.kind === 'prompt') d.run(value!)
+          else d.run()
+        }}
+      >
+        <h3>
+          {d.title}
+          <button type="button" className="icon" onClick={close}>
+            <X size={15} />
+          </button>
+        </h3>
+        {d.kind === 'prompt' ? (
+          <input ref={input} maxLength={48} required autoFocus defaultValue={d.value} />
+        ) : (
+          <p>{d.body}</p>
+        )}
+        <div>
+          <button type="button" onClick={close}>
+            {tr('取消')}
+          </button>
+          <button className={d.kind === 'confirm' && d.danger ? 'danger' : 'primary'}>
+            {d.kind === 'confirm' ? d.button : tr('确定')}
+          </button>
+        </div>
+      </form>
+    </div>
+  )
+}

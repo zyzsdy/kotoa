@@ -1,0 +1,322 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 820" width="1440" height="820">
+  <defs>
+    <style>
+      .ui { font-family: "Microsoft YaHei UI", "PingFang SC", "Segoe UI", system-ui, sans-serif; }
+      .mono { font-family: "JetBrains Mono", "Cascadia Mono", Consolas, monospace; }
+      .h1 { font-size: 18px; font-weight: 800; fill: #F2F4F8; }
+      .h2 { font-size: 12.5px; font-weight: 700; fill: #9AA4B5; letter-spacing: 0.5px; }
+      .t-card { font-size: 15px; font-weight: 700; fill: #F2F4F8; }
+      .t-sub { font-size: 11px; font-weight: 500; fill: #9AA4B5; }
+      .t-muted { font-size: 10px; font-weight: 500; fill: #69758A; }
+      .t-btn { font-size: 12px; font-weight: 700; }
+    </style>
+    <linearGradient id="meterGrad4" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0%" stop-color="#16A34A" />
+      <stop offset="65%" stop-color="#22C55E" />
+      <stop offset="85%" stop-color="#EAB308" />
+      <stop offset="100%" stop-color="#EF4444" />
+    </linearGradient>
+    <linearGradient id="deskBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1A2233" />
+      <stop offset="50%" stop-color="#111622" />
+      <stop offset="100%" stop-color="#1C1929" />
+    </linearGradient>
+    <filter id="sh4" x="-12%" y="-10%" width="124%" height="125%">
+      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#020408" flood-opacity="0.55" />
+    </filter>
+  </defs>
+
+  <rect width="1440" height="820" rx="12" fill="#0B0D11" />
+
+  <!-- Section Labels -->
+  <text x="28" y="34" class="ui h2">01 · 主窗口「直播精简视图」（折叠所有连线 · 仅留已固定大推子与大静音键 · 路由已自动锁定）</text>
+  <text x="1032" y="34" class="ui h2">02 · 独立「置顶窄幅悬浮条」（单屏贴边）</text>
+
+  <!-- ===================================================================== -->
+  <!-- LEFT: MAIN WINDOW IN LIVE COMPACT CONSOLE VIEW (x=24..1004, y=48..796)-->
+  <!-- ===================================================================== -->
+  <g filter="url(#sh4)">
+    <rect x="24" y="48" width="980" height="748" rx="16" fill="#0F1115" stroke="#283142" stroke-width="1.4" />
+
+    <!-- Compact Top Bar -->
+    <rect x="24" y="48" width="980" height="56" rx="16" fill="#151921" />
+    <rect x="24" y="88" width="980" height="16" fill="#151921" />
+    <line x1="24" y1="104" x2="1004" y2="104" stroke="#252C3A" stroke-width="1" />
+
+    <!-- Logo + Scene -->
+    <rect x="42" y="61" width="28" height="28" rx="7" fill="#1D2738" stroke="#38BDF8" stroke-width="1.4" />
+    <path d="M50 80 L50 71 M55 82 L55 67 M60 78 L60 72" stroke="#38BDF8" stroke-width="2" stroke-linecap="round" />
+    <text x="78" y="80" class="ui" font-size="15" font-weight="800" fill="#F2F4F8">Kotoa</text>
+
+    <rect x="134" y="60" width="146" height="32" rx="8" fill="#1D2330" stroke="#2D3546" stroke-width="1" />
+    <circle cx="149" cy="76" r="4" fill="#22C55E" />
+    <text x="160" y="80" class="ui t-btn" fill="#E5EAF3">日常连麦直播 ▾</text>
+
+    <!-- View Mode Switcher (Live Console Active!) -->
+    <rect x="298" y="59" width="222" height="34" rx="9" fill="#0F1218" stroke="#252C3A" stroke-width="1" />
+    <text x="346" y="80" text-anchor="middle" class="ui t-btn" fill="#7D889C">路由画布</text>
+    <rect x="394" y="62" width="90" height="28" rx="7" fill="#263145" stroke="#38BDF8" stroke-opacity="0.55" stroke-width="1" />
+    <text x="439" y="80" text-anchor="middle" class="ui t-btn" fill="#F2F4F8">直播控台</text>
+    <!-- Popout Mini Bar Trigger -->
+    <rect x="488" y="62" width="28" height="28" rx="7" fill="#1C2736" stroke="#38BDF8" stroke-opacity="0.5" stroke-width="1" />
+    <rect x="495" y="70" width="14" height="11" rx="2" fill="none" stroke="#7DD3FC" stroke-width="1.4" />
+    <rect x="504" y="71" width="4" height="9" rx="1" fill="#38BDF8" />
+
+    <!-- Routing Locked Indicator (Active Amber Lock) -->
+    <rect x="536" y="60" width="114" height="32" rx="8" fill="#2B2111" stroke="#F59E0B" stroke-width="1.2" />
+    <text x="593" y="80" text-anchor="middle" class="ui t-btn" fill="#FCD34D">🔒 路由已锁定</text>
+
+    <!-- Health + Panic -->
+    <rect x="734" y="60" width="144" height="32" rx="16" fill="#121A17" stroke="#1E3A2F" stroke-width="1" />
+    <circle cx="750" cy="76" r="4" fill="#22C55E" />
+    <text x="760" y="80" class="mono" font-size="11" font-weight="600" fill="#86EFAC">LIVE · 6.4 ms</text>
+
+    <rect x="888" y="60" width="98" height="32" rx="8" fill="#32181E" stroke="#7F1D1D" stroke-width="1.2" />
+    <text x="937" y="80" text-anchor="middle" class="ui t-btn" fill="#FCA5A5">紧急总静音</text>
+
+    <!-- =================================================================== -->
+    <!-- FIVE LARGE ELGATO-WAVE-LINK-STYLE TACTILE MIXER STRIPS              -->
+    <!-- =================================================================== -->
+
+    <!-- STRIP 1: Vocal -->
+    <rect x="44" y="124" width="176" height="504" rx="18" fill="#171B22" stroke="#2C3546" stroke-width="1.2" />
+    <rect x="44" y="124" width="176" height="6" rx="3" fill="#38BDF8" />
+    <text x="132" y="158" text-anchor="middle" class="ui t-card">人声</text>
+    <text x="132" y="176" text-anchor="middle" class="ui t-sub">→ OBS · 腾讯会议</text>
+    <!-- Plugin Quick Bypass Pills -->
+    <rect x="60" y="190" width="144" height="24" rx="12" fill="#121822" stroke="#223044" stroke-width="1" />
+    <circle cx="74" cy="202" r="3.5" fill="#22C55E" />
+    <text x="84" y="206" class="ui" font-size="10.5" fill="#CBD5E1">降噪 + EQ (2 生效)</text>
+    <!-- Giant Fader + Meter -->
+    <rect x="74" y="232" width="56" height="270" rx="14" fill="#101319" stroke="#232B3A" stroke-width="1" />
+    <rect x="98" y="250" width="8" height="234" rx="4" fill="#252E3F" />
+    <rect x="98" y="302" width="8" height="182" rx="4" fill="#38BDF8" />
+    <rect x="81" y="290" width="42" height="24" rx="7" fill="#EEF2F8" />
+    <line x1="90" y1="302" x2="114" y2="302" stroke="#0F1115" stroke-width="2.4" stroke-linecap="round" />
+
+    <rect x="142" y="232" width="24" height="270" rx="8" fill="#101319" />
+    <rect x="147" y="294" width="14" height="202" rx="4" fill="url(#meterGrad4)" />
+    <rect x="147" y="280" width="14" height="3" rx="1.5" fill="#EAB308" />
+
+    <text x="132" y="532" text-anchor="middle" class="mono" font-size="18" font-weight="700" fill="#F2F4F8">+0.0 dB</text>
+    <!-- Oversized Mute Pad -->
+    <rect x="60" y="548" width="144" height="62" rx="14" fill="#1E2533" stroke="#334056" stroke-width="1.3" />
+    <text x="132" y="584" text-anchor="middle" class="ui" font-size="15" font-weight="800" fill="#E5EAF3">静音人声</text>
+
+    <!-- STRIP 2: Music (MUTED EXAMPLE - Instantly noticeable red pad!) -->
+    <rect x="234" y="124" width="176" height="504" rx="18" fill="#171B22" stroke="#2C3546" stroke-width="1.2" />
+    <rect x="234" y="124" width="176" height="6" rx="3" fill="#A78BFA" />
+    <text x="322" y="158" text-anchor="middle" class="ui t-card">音乐</text>
+    <text x="322" y="176" text-anchor="middle" class="ui t-sub">→ OBS · 耳机(压缩前)</text>
+    <rect x="250" y="190" width="144" height="24" rx="12" fill="#231D12" stroke="#F59E0B" stroke-opacity="0.5" stroke-width="1" />
+    <circle cx="264" cy="202" r="3.5" fill="#F59E0B" />
+    <text x="274" y="206" class="ui" font-size="10.5" fill="#FCD34D">侧链压低中 (-4 dB)</text>
+
+    <rect x="264" y="232" width="56" height="270" rx="14" fill="#101319" stroke="#232B3A" stroke-width="1" />
+    <rect x="288" y="250" width="8" height="234" rx="4" fill="#252E3F" />
+    <rect x="288" y="366" width="8" height="118" rx="4" fill="#A78BFA" opacity="0.45" />
+    <rect x="271" y="354" width="42" height="24" rx="7" fill="#9AA4B5" />
+    <line x1="280" y1="366" x2="304" y2="366" stroke="#0F1115" stroke-width="2.4" stroke-linecap="round" />
+
+    <rect x="332" y="232" width="24" height="270" rx="8" fill="#101319" />
+    <rect x="336" y="454" width="7" height="42" rx="2" fill="#3B4559" />
+    <rect x="345" y="458" width="7" height="38" rx="2" fill="#3B4559" />
+
+    <text x="322" y="532" text-anchor="middle" class="mono" font-size="18" font-weight="700" fill="#7D889C">-8.5 dB</text>
+    <!-- Red Active Mute Pad -->
+    <rect x="250" y="548" width="144" height="62" rx="14" fill="#3D181E" stroke="#EF4444" stroke-width="1.8" />
+    <text x="322" y="584" text-anchor="middle" class="ui" font-size="15" font-weight="800" fill="#FCA5A5">已静音</text>
+
+    <!-- STRIP 3: Call / Comms -->
+    <rect x="424" y="124" width="176" height="504" rx="18" fill="#171B22" stroke="#2C3546" stroke-width="1.2" />
+    <rect x="424" y="124" width="176" height="6" rx="3" fill="#34D399" />
+    <text x="512" y="158" text-anchor="middle" class="ui t-card">连麦人声</text>
+    <text x="512" y="176" text-anchor="middle" class="ui t-sub">→ OBS · 耳机</text>
+    <rect x="440" y="190" width="144" height="24" rx="12" fill="#121822" stroke="#232B3A" stroke-width="1" />
+    <text x="512" y="206" text-anchor="middle" class="ui" font-size="10.5" fill="#6D7A91">直通无插件</text>
+
+    <rect x="454" y="232" width="56" height="270" rx="14" fill="#101319" stroke="#232B3A" stroke-width="1" />
+    <rect x="478" y="250" width="8" height="234" rx="4" fill="#252E3F" />
+    <rect x="478" y="328" width="8" height="156" rx="4" fill="#34D399" />
+    <rect x="461" y="316" width="42" height="24" rx="7" fill="#EEF2F8" />
+    <line x1="470" y1="328" x2="494" y2="328" stroke="#0F1115" stroke-width="2.4" stroke-linecap="round" />
+
+    <rect x="522" y="232" width="24" height="270" rx="8" fill="#101319" />
+    <rect x="526" y="348" width="7" height="148" rx="2.5" fill="url(#meterGrad4)" />
+    <rect x="535" y="354" width="7" height="142" rx="2.5" fill="url(#meterGrad4)" />
+
+    <text x="512" y="532" text-anchor="middle" class="mono" font-size="18" font-weight="700" fill="#F2F4F8">-2.0 dB</text>
+    <rect x="440" y="548" width="144" height="62" rx="14" fill="#1E2533" stroke="#334056" stroke-width="1.3" />
+    <text x="512" y="584" text-anchor="middle" class="ui" font-size="15" font-weight="800" fill="#E5EAF3">静音</text>
+
+    <!-- STRIP 4: Live Master -->
+    <rect x="614" y="124" width="176" height="504" rx="18" fill="#191D26" stroke="#FB7185" stroke-opacity="0.5" stroke-width="1.4" />
+    <rect x="614" y="124" width="176" height="6" rx="3" fill="#FB7185" />
+    <text x="702" y="158" text-anchor="middle" class="ui t-card">直播母带</text>
+    <text x="702" y="176" text-anchor="middle" class="ui t-sub">观众听感 · OBS Mic 1</text>
+    <rect x="630" y="190" width="144" height="24" rx="12" fill="#2A171E" stroke="#FB7185" stroke-opacity="0.4" stroke-width="1" />
+    <circle cx="644" cy="202" r="3.5" fill="#22C55E" />
+    <text x="654" y="206" class="ui" font-size="10.5" fill="#FDA4AF">限幅保护 -1.0 dBTP</text>
+
+    <rect x="644" y="232" width="56" height="270" rx="14" fill="#101319" stroke="#232B3A" stroke-width="1" />
+    <rect x="668" y="250" width="8" height="234" rx="4" fill="#252E3F" />
+    <rect x="668" y="302" width="8" height="182" rx="4" fill="#FB7185" />
+    <rect x="651" y="290" width="42" height="24" rx="7" fill="#EEF2F8" />
+    <line x1="660" y1="302" x2="684" y2="302" stroke="#0F1115" stroke-width="2.4" stroke-linecap="round" />
+
+    <rect x="712" y="232" width="24" height="270" rx="8" fill="#101319" />
+    <rect x="716" y="276" width="7" height="220" rx="2.5" fill="url(#meterGrad4)" />
+    <rect x="725" y="280" width="7" height="216" rx="2.5" fill="url(#meterGrad4)" />
+
+    <text x="702" y="532" text-anchor="middle" class="mono" font-size="18" font-weight="700" fill="#F2F4F8">0.0 dB</text>
+    <rect x="630" y="548" width="144" height="62" rx="14" fill="#1E2533" stroke="#334056" stroke-width="1.3" />
+    <text x="702" y="584" text-anchor="middle" class="ui" font-size="15" font-weight="800" fill="#E5EAF3">静音直播</text>
+
+    <!-- STRIP 5: Headphones Monitor -->
+    <rect x="804" y="124" width="176" height="504" rx="18" fill="#171B22" stroke="#2C3546" stroke-width="1.2" />
+    <rect x="804" y="124" width="176" height="6" rx="3" fill="#FBBF24" />
+    <text x="892" y="158" text-anchor="middle" class="ui t-card">耳机监听</text>
+    <text x="892" y="176" text-anchor="middle" class="ui t-sub">主播监听 · MOTU M2</text>
+    <rect x="820" y="190" width="144" height="24" rx="12" fill="#121822" stroke="#232B3A" stroke-width="1" />
+    <text x="892" y="206" text-anchor="middle" class="ui" font-size="10.5" fill="#9AA4B5">仅听音乐 + 连麦</text>
+
+    <rect x="834" y="232" width="56" height="270" rx="14" fill="#101319" stroke="#232B3A" stroke-width="1" />
+    <rect x="858" y="250" width="8" height="234" rx="4" fill="#252E3F" />
+    <rect x="858" y="346" width="8" height="138" rx="4" fill="#FBBF24" />
+    <rect x="841" y="334" width="42" height="24" rx="7" fill="#EEF2F8" />
+    <line x1="850" y1="346" x2="874" y2="346" stroke="#0F1115" stroke-width="2.4" stroke-linecap="round" />
+
+    <rect x="902" y="232" width="24" height="270" rx="8" fill="#101319" />
+    <rect x="906" y="332" width="7" height="164" rx="2.5" fill="url(#meterGrad4)" />
+    <rect x="915" y="338" width="7" height="158" rx="2.5" fill="url(#meterGrad4)" />
+
+    <text x="892" y="532" text-anchor="middle" class="mono" font-size="18" font-weight="700" fill="#F2F4F8">-4.5 dB</text>
+    <rect x="820" y="548" width="144" height="62" rx="14" fill="#1E2533" stroke="#334056" stroke-width="1.3" />
+    <text x="892" y="584" text-anchor="middle" class="ui" font-size="15" font-weight="800" fill="#E5EAF3">静音耳机</text>
+
+    <!-- BOTTOM OUTPUT MONITOR DOCK (3 Live Output Readouts) -->
+    <rect x="44" y="646" width="936" height="130" rx="14" fill="#141820" stroke="#252D3D" stroke-width="1" />
+    <text x="62" y="672" class="ui" font-size="11.5" font-weight="700" fill="#8C97AB">实时目的地输出监视（点击可快速切回路由画布并定位溯源）</text>
+
+    <!-- Out 1 -->
+    <rect x="62" y="688" width="290" height="72" rx="10" fill="#191F29" stroke="#293245" stroke-width="1" />
+    <circle cx="78" cy="710" r="4" fill="#22C55E" />
+    <text x="90" y="714" class="ui" font-size="13" font-weight="700" fill="#F2F4F8">OBS 直播间</text>
+    <text x="338" y="714" text-anchor="end" class="mono" font-size="10.5" fill="#9AA4B5">Mic 1</text>
+    <rect x="78" y="728" width="258" height="8" rx="4" fill="#0F1218" />
+    <rect x="78" y="728" width="196" height="8" rx="4" fill="#22C55E" />
+    <rect x="260" y="728" width="22" height="8" rx="4" fill="#EAB308" />
+    <text x="78" y="751" class="ui t-muted">包含：人声 + 音乐(已静音) + 连麦</text>
+
+    <!-- Out 2 -->
+    <rect x="368" y="688" width="290" height="72" rx="10" fill="#191F29" stroke="#293245" stroke-width="1" />
+    <circle cx="384" cy="710" r="4" fill="#22C55E" />
+    <text x="396" y="714" class="ui" font-size="13" font-weight="700" fill="#F2F4F8">腾讯会议麦克风</text>
+    <text x="644" y="714" text-anchor="end" class="mono" font-size="10.5" fill="#9AA4B5">Mic 2</text>
+    <rect x="384" y="728" width="258" height="8" rx="4" fill="#0F1218" />
+    <rect x="384" y="728" width="152" height="8" rx="4" fill="#22C55E" />
+    <text x="384" y="751" class="ui t-muted">包含：仅处理后的人声（无回声 ✓）</text>
+
+    <!-- Out 3 -->
+    <rect x="674" y="688" width="290" height="72" rx="10" fill="#191F29" stroke="#293245" stroke-width="1" />
+    <circle cx="690" cy="710" r="4" fill="#22C55E" />
+    <text x="702" y="714" class="ui" font-size="13" font-weight="700" fill="#F2F4F8">物理耳机</text>
+    <text x="950" y="714" text-anchor="end" class="mono" font-size="10.5" fill="#9AA4B5">MOTU M2</text>
+    <rect x="690" y="728" width="258" height="8" rx="4" fill="#0F1218" />
+    <rect x="690" y="728" width="168" height="8" rx="4" fill="#22C55E" />
+    <text x="690" y="751" class="ui t-muted">包含：压缩前音乐 + 连麦</text>
+  </g>
+
+  <!-- ===================================================================== -->
+  <!-- RIGHT: ALWAYS-ON-TOP FLOATING MINI BAR (x=1028..1416, y=48..796)      -->
+  <!-- ===================================================================== -->
+  <!-- Simulated Game / Stream Screen Context Background -->
+  <rect x="1028" y="48" width="388" height="748" rx="16" fill="url(#deskBg)" stroke="#252E40" stroke-width="1.2" />
+  <!-- Subtle mock game/OBS background hint -->
+  <rect x="1048" y="72" width="234" height="510" rx="12" fill="#0E131D" fill-opacity="0.55" stroke="#232D42" stroke-dasharray="4 4" />
+  <text x="1165" y="308" text-anchor="middle" class="ui" font-size="13" font-weight="600" fill="#475569">单屏游戏 / 直播软件画面区域</text>
+  <text x="1165" y="330" text-anchor="middle" class="ui" font-size="11" fill="#3B475C">悬浮条默认置顶吸附在右侧屏幕边缘</text>
+  <text x="1165" y="350" text-anchor="middle" class="ui" font-size="11" fill="#3B475C">不抢焦点 · 滚轮即可微调推子</text>
+
+  <!-- VERTICAL ALWAYS-ON-TOP MINI BAR (Width 88px, Height 528px, Docked Right Edge) -->
+  <g filter="url(#sh4)">
+    <rect x="1308" y="68" width="88" height="528" rx="16" fill="#131720" fill-opacity="0.95" stroke="#38BDF8" stroke-opacity="0.5" stroke-width="1.4" />
+    <!-- Top Drag Handle + Expand Back -->
+    <rect x="1336" y="78" width="32" height="4" rx="2" fill="#39445A" />
+    <text x="1352" y="102" text-anchor="middle" class="ui" font-size="11" font-weight="800" fill="#7DD3FC">Kotoa</text>
+    <line x1="1320" y1="112" x2="1384" y2="112" stroke="#242C3C" stroke-width="1" />
+
+    <!-- Mini Channel 1: Vocal -->
+    <rect x="1318" y="122" width="68" height="82" rx="11" fill="#1B212D" stroke="#2D374B" stroke-width="1" />
+    <rect x="1318" y="122" width="4" height="82" rx="2" fill="#38BDF8" />
+    <text x="1354" y="142" text-anchor="middle" class="ui" font-size="12" font-weight="700" fill="#F2F4F8">人声</text>
+    <!-- Mini Horizontal Meter/Fader -->
+    <rect x="1328" y="150" width="50" height="6" rx="3" fill="#0F1218" />
+    <rect x="1328" y="150" width="36" height="6" rx="3" fill="#22C55E" />
+    <rect x="1328" y="164" width="50" height="28" rx="7" fill="#253042" />
+    <text x="1353" y="182" text-anchor="middle" class="ui" font-size="11" font-weight="700" fill="#E5EAF3">静音</text>
+
+    <!-- Mini Channel 2: Music (MUTED) -->
+    <rect x="1318" y="212" width="68" height="82" rx="11" fill="#1B212D" stroke="#EF4444" stroke-opacity="0.7" stroke-width="1.2" />
+    <rect x="1318" y="212" width="4" height="82" rx="2" fill="#A78BFA" />
+    <text x="1354" y="232" text-anchor="middle" class="ui" font-size="12" font-weight="700" fill="#9AA4B5">音乐</text>
+    <rect x="1328" y="240" width="50" height="6" rx="3" fill="#0F1218" />
+    <rect x="1328" y="240" width="12" height="6" rx="3" fill="#3B4559" />
+    <rect x="1328" y="254" width="50" height="28" rx="7" fill="#451920" stroke="#EF4444" stroke-width="1" />
+    <text x="1353" y="272" text-anchor="middle" class="ui" font-size="11" font-weight="800" fill="#FCA5A5">已静音</text>
+
+    <!-- Mini Channel 3: Call -->
+    <rect x="1318" y="302" width="68" height="82" rx="11" fill="#1B212D" stroke="#2D374B" stroke-width="1" />
+    <rect x="1318" y="302" width="4" height="82" rx="2" fill="#34D399" />
+    <text x="1354" y="322" text-anchor="middle" class="ui" font-size="12" font-weight="700" fill="#F2F4F8">连麦</text>
+    <rect x="1328" y="330" width="50" height="6" rx="3" fill="#0F1218" />
+    <rect x="1328" y="330" width="28" height="6" rx="3" fill="#22C55E" />
+    <rect x="1328" y="344" width="50" height="28" rx="7" fill="#253042" />
+    <text x="1353" y="362" text-anchor="middle" class="ui" font-size="11" font-weight="700" fill="#E5EAF3">静音</text>
+
+    <!-- Mini Channel 4: Master -->
+    <rect x="1318" y="392" width="68" height="82" rx="11" fill="#1B212D" stroke="#2D374B" stroke-width="1" />
+    <rect x="1318" y="392" width="4" height="82" rx="2" fill="#FB7185" />
+    <text x="1354" y="412" text-anchor="middle" class="ui" font-size="12" font-weight="700" fill="#F2F4F8">直播</text>
+    <rect x="1328" y="420" width="50" height="6" rx="3" fill="#0F1218" />
+    <rect x="1328" y="420" width="40" height="6" rx="3" fill="#22C55E" />
+    <rect x="1328" y="434" width="50" height="28" rx="7" fill="#253042" />
+    <text x="1353" y="452" text-anchor="middle" class="ui" font-size="11" font-weight="700" fill="#E5EAF3">静音</text>
+
+    <!-- Bottom Panic + Return to Main -->
+    <line x1="1320" y1="486" x2="1384" y2="486" stroke="#242C3C" stroke-width="1" />
+    <rect x="1318" y="498" width="68" height="36" rx="9" fill="#3B181E" stroke="#EF4444" stroke-width="1.2" />
+    <text x="1352" y="520" text-anchor="middle" class="ui" font-size="11" font-weight="800" fill="#FCA5A5">总静音</text>
+
+    <rect x="1318" y="544" width="68" height="36" rx="9" fill="#1D2636" stroke="#33425E" stroke-width="1" />
+    <text x="1352" y="566" text-anchor="middle" class="ui" font-size="11" font-weight="600" fill="#93C5FD">↙ 主窗口</text>
+  </g>
+
+  <!-- HORIZONTAL COMPACT MINI BAR ALTERNATIVE (Bottom Right) -->
+  <text x="1048" y="640" class="ui" font-size="11.5" font-weight="700" fill="#9AA4B5">备选形态：横向顶/底贴边悬浮条（高 58px）</text>
+  <g filter="url(#sh4)">
+    <rect x="1048" y="656" width="348" height="64" rx="14" fill="#131720" stroke="#38BDF8" stroke-opacity="0.45" stroke-width="1.3" />
+    <!-- Mini Items -->
+    <rect x="1060" y="668" width="68" height="40" rx="9" fill="#1C2330" />
+    <circle cx="1073" cy="688" r="4" fill="#38BDF8" />
+    <text x="1083" y="692" class="ui" font-size="11.5" font-weight="700" fill="#F2F4F8">人声</text>
+
+    <rect x="1136" y="668" width="68" height="40" rx="9" fill="#3B181E" stroke="#EF4444" stroke-width="1" />
+    <circle cx="1149" cy="688" r="4" fill="#EF4444" />
+    <text x="1159" y="692" class="ui" font-size="11.5" font-weight="700" fill="#FCA5A5">音乐</text>
+
+    <rect x="1212" y="668" width="68" height="40" rx="9" fill="#1C2330" />
+    <circle cx="1225" cy="688" r="4" fill="#34D399" />
+    <text x="1235" y="692" class="ui" font-size="11.5" font-weight="700" fill="#F2F4F8">连麦</text>
+
+    <rect x="1290" y="668" width="44" height="40" rx="9" fill="#3B181E" stroke="#7F1D1D" stroke-width="1" />
+    <text x="1312" y="692" text-anchor="middle" class="ui" font-size="11" font-weight="800" fill="#FCA5A5">全静</text>
+
+    <rect x="1342" y="668" width="42" height="40" rx="9" fill="#1D2636" />
+    <text x="1363" y="692" text-anchor="middle" class="ui" font-size="12" font-weight="700" fill="#93C5FD">⤢</text>
+  </g>
+
+  <text x="1048" y="750" class="ui t-sub">悬浮条交互要点：</text>
+  <text x="1048" y="770" class="ui t-muted">• 鼠标悬停任意通道直接滚动滚轮调节音量，单击大按钮切换静音</text>
+  <text x="1048" y="786" class="ui t-muted">• 支持贴边自动半透明（65%），鼠标移入即时恢复 98% 不透明</text>
+</svg>

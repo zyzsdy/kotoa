@@ -1,0 +1,252 @@
+import { tr, hostText } from './i18n'
+import { useState, type PointerEvent } from 'react'
+import { ChevronDown, ChevronRight, GripVertical, Plus, TriangleAlert } from 'lucide-react'
+import { Format, Gain, Meter, Mute, Name, Pin, Fader, openEffect, tint } from './Controls'
+import { bypass, edit, locked, menu, updateNode, useStudio } from './studio'
+import {
+  nameOf,
+  incoming,
+  isNative,
+  localFault,
+  nodeOf,
+  outgoing,
+  type Slot,
+  type Tap,
+  type Track,
+} from './model'
+import { mainInputs, rowY, size, spacing, tapY } from './geometry'
+
+export type StartCable = (e: PointerEvent, n: Track, tap: Tap) => void
+export function Jacks({ node: n, start }: { node: Track; start: StartCable }) {
+  const s = useStudio()
+  const lines = mainInputs(s.scene, n)
+  const outputs = outgoing(s.scene, n.id)
+  const disabled = locked(s)
+  const taps: [Tap, string][] = [
+    ['raw', tr('输入直通')],
+    ...n.slots.map((p) => ['after:' + p.id, nameOf(p) + tr(' 之后')] as [Tap, string]),
+    ['pre', tr('推子前')],
+  ]
+  const port = (tap: Tap, label: string) => {
+    const active = outputs.some((w) => w.tap === tap)
+    const main = tap === 'post'
+    if (!main && n.collapsed && !active) return null
+    return (
+      <button
+        key={tap}
+        className={'jack ' + (main ? 'out' : 'tap') + (active ? ' active' : '')}
+        title={label + tr(' · 拖出连线')}
+        disabled={disabled}
+        aria-label={nameOf(n) + ' ' + label + tr('端口')}
+        data-tap={tap}
+        style={{ top: tapY(n, tap) }}
+        onPointerDown={(e) => start(e, n, tap)}
+      />
+    )
+  }
+  return (
+    <>
+      {n.kind !== 'source' && (
+        <span
+          className="jack input"
+          data-input={n.id}
+          title={tr('主输入 · 多路信号求和')}
+          style={{ width: lines.length < 2 ? 14 : 24 + (lines.length - 1) * spacing(lines.length) }}
+        >
+          {lines.length > 1 &&
+            lines.map((w) => <i key={w.id} style={{ background: nodeOf(s.scene, w.from).color }} />)}
+        </span>
+      )}
+      {n.kind !== 'destination' && port('post', n.kind === 'mixer' ? tr('推子后') : tr('输出'))}
+      {n.kind === 'mixer' && taps.map(([tap, label]) => port(tap, label))}
+      {n.slots.map((p, i) => {
+        if (!p.buses.length) return null
+        const active = incoming(s.scene, n.id).some((w) => w.plugin === p.id)
+        return (
+          <span
+            key={p.id}
+            className={
+              'jack aux ' + (active ? 'active ' : '') + (p.bypass || s.faults[p.id] ? 'bypassed' : '')
+            }
+            data-aux={p.id}
+            title={nameOf(p) + tr(' · 侧链输入')}
+            style={{ top: rowY(n, i) }}
+          />
+        )
+      })}
+    </>
+  )
+}
+function EffectRow({
+  node: n,
+  slot: p,
+  index,
+  over,
+  setOver,
+}: {
+  node: Track
+  slot: Slot
+  index: number
+  over: number
+  setOver: (i: number) => void
+}) {
+  const s = useStudio()
+  const connected = s.scene.wires.some((w) => w.plugin === p.id)
+  const fault = s.faults[p.id] || localFault(p, n)
+  const missing = fault?.includes('缺失')
+  const active = connected && !p.bypass && !fault
+  return (
+    <div
+      className={
+        'slot ' +
+        (p.bypass ? 'bypassed ' : '') +
+        (active ? 'sc ' : '') +
+        (fault ? (missing ? 'missing ' : 'incompatible ') : '') +
+        (s.editors.includes(p.id) ? 'opened ' : '') +
+        (over === index ? 'over' : '')
+      }
+      data-slot={p.id}
+      data-index={index}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        menu({ kind: 'context', node: n.id, slot: p.id }, { x: e.clientX, y: e.clientY })
+      }}
+    >
+      <button
+        className="drag-grip"
+        disabled={locked(s)}
+        title={tr('拖动以调整插件顺序')}
+        aria-label={tr('移动 ') + nameOf(p)}
+        onPointerDown={(e) => {
+          if (e.button === 0) {
+            e.currentTarget.setPointerCapture(e.pointerId)
+            setOver(index)
+          }
+        }}
+        onPointerMove={(e) => {
+          if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
+          const el = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('[data-slot]')
+          if (el && el.closest('[data-node]')?.getAttribute('data-node') === n.id)
+            setOver(Number(el.dataset.index))
+        }}
+        onPointerUp={(e) => {
+          if (e.currentTarget.hasPointerCapture(e.pointerId) && over !== index && over >= 0)
+            edit((scene) => {
+              const rack = nodeOf(scene, n.id).slots
+              rack.splice(over, 0, rack.splice(index, 1)[0])
+            })
+          setOver(-1)
+        }}
+        onLostPointerCapture={() => setOver(-1)}
+      >
+        <GripVertical size={12} />
+      </button>
+      <button
+        className="power"
+        title={p.bypass ? tr('启用') : tr('旁通')}
+        aria-label={nameOf(p) + tr(' 旁通')}
+        aria-pressed={p.bypass}
+        onClick={() => bypass(n.id, p.id)}
+      >
+        <i />
+      </button>
+      <button
+        className="slot-label"
+        title={hostText(fault) || nameOf(p) + ' · ' + p.vendor}
+        onClick={(e) => openEffect(n, p.id, e.currentTarget)}
+      >
+        {fault && <TriangleAlert size={12} />}
+        {missing ? tr('缺失 · ') : ''}
+        {nameOf(p)}
+      </button>
+      <button
+        className="slot-tag"
+        onClick={(e) => menu({ kind: 'context', node: n.id, slot: p.id }, e.currentTarget)}
+        title={tr('插件菜单')}
+      >
+        {fault
+          ? tr('旁通')
+          : active
+            ? tr('SC 活跃')
+            : connected
+              ? tr('SC 暂停')
+              : isNative(p)
+                ? 'VST3'
+                : p.type === 'limit'
+                  ? '−1 dBFS'
+                  : tr('内置')}
+      </button>
+    </div>
+  )
+}
+
+export function Mixer({ node: n }: { node: Track }) {
+  const s = useStudio()
+  const [over, setOver] = useState(-1)
+  const add = (el: HTMLElement) => menu({ kind: 'plugins', node: n.id }, el)
+  return (
+    <>
+      <span className="stripe" />
+      <div className="mixer-head">
+        <Name node={n} />
+        <Format node={n} />
+        <i className="spacer" />
+        <Pin node={n} />
+        <button
+          className="collapse icon"
+          disabled={locked(s)}
+          title={n.collapsed ? tr('展开插件链') : tr('折叠插件链')}
+          onClick={() => updateNode(n.id, { collapsed: !n.collapsed })}
+        >
+          {n.collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+        </button>
+      </div>
+      {!n.collapsed && (
+        <div
+          className={'rack ' + (!n.slots.length ? 'empty' : '')}
+          style={{ height: size(n).h - (n.compact ? 114 : 224) }}
+        >
+          {n.slots.map((p, i) => (
+            <EffectRow key={p.id} node={n} slot={p} index={i} over={over} setOver={setOver} />
+          ))}
+          {!n.slots.length && !n.compact && <span>{tr('无效果器（直通）')}</span>}
+          <button
+            className={'add-effect ' + (n.compact && n.slots.length ? 'tiny' : '')}
+            disabled={locked(s)}
+            aria-label={nameOf(n) + tr(' 添加 VST3 插件')}
+            onClick={(e) => add(e.currentTarget)}
+          >
+            <Plus size={12} />
+            {(!n.compact || !n.slots.length) && tr('添加 VST3 插件')}
+          </button>
+        </div>
+      )}
+      <div className="controls" style={tint(n.color)}>
+        {n.compact ? (
+          <>
+            <div className="bus-strip">
+              <div>
+                <span>{tr('输出增益')}</span>
+                <Gain node={n} />
+              </div>
+              <Meter node={n} horizontal />
+              <Fader node={n} horizontal />
+            </div>
+            <Mute node={n} small />
+          </>
+        ) : (
+          <>
+            <Fader node={n} />
+            <Meter node={n} />
+            <div className="primary-gain">
+              <span>{tr('输出增益')}</span>
+              <Gain node={n} />
+              <Mute node={n} />
+            </div>
+          </>
+        )}
+      </div>
+    </>
+  )
+}

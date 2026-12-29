@@ -1,0 +1,339 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include "Session.h"
+#include "Timing.h"
+#include <chrono>
+#include <xmmintrin.h>
+
+namespace kotoa {
+namespace {
+const juce::Array<Value>& items(const Value& value, int max) {
+    const auto* a = value.getArray();
+    if (!a || a->size() > max) throw GraphError("场景数据无效或过大");
+    return *a;
+}
+bool numeric(const Value& value) {
+    return value.isInt() || value.isInt64() || value.isDouble();
+}
+} // namespace
+Graph parseScene(const Value& scene) {
+    Graph graph;
+    if (!scene["id"].isString() || scene["id"].toString().isEmpty()) throw GraphError("无效场景");
+    for (const auto& node : items(scene["nodes"], 256)) {
+        Node n;
+        n.id = str(node["id"]);
+        if (node["kind"] == "source")
+            n.kind = Kind::source;
+        else if (node["kind"] == "mixer")
+            n.kind = Kind::mixer;
+        else if (node["kind"] == "destination")
+            n.kind = Kind::destination;
+        else
+            throw GraphError("未知节点类型");
+        n.device = str(node["device"]);
+        n.rate = int(node["rate"]);
+        n.channels = int(node["channels"]);
+        if (!numeric(node["db"]) || !node["mute"].isBool()) throw GraphError("增益或静音参数无效");
+        n.db = float(node["db"]);
+        n.mute = bool(node["mute"]);
+        for (const auto& fx : items(node["slots"], 64)) {
+            Slot slot{str(fx["id"]), str(fx["type"]), bool(fx["bypass"])};
+            for (const auto& b : items(fx["buses"], 16))
+                slot.buses.push_back({int(b["index"]), int(b["channels"])});
+            if (slot.type == "duck") {
+                if (slot.buses != std::vector<Bus>{{1, 2}}) throw GraphError("内置压缩器需要立体声辅助输入");
+            } else if (!slot.type.starts_with("vst:") && !slot.buses.empty())
+                throw GraphError("不支持此侧链总线");
+            n.slots.push_back(std::move(slot));
+        }
+        graph.nodes.push_back(std::move(n));
+    }
+    for (const auto& wire : items(scene["wires"], 2048)) {
+        graph.wires.push_back({str(wire["id"]), str(wire["from"]), str(wire["to"]), str(wire["tap"]),
+                               str(wire["plugin"]), int(wire["bus"])});
+    }
+    return graph;
+}
+
+Session::Session(File root, Send send, bool safeMode, bool connect)
+    : post(std::move(send)), connectionFile(root.getChildFile("connections.json")),
+      autoConnect(connect && !safeMode), plugins(root, post, safeMode), devices(engine.panic),
+      audio([this](std::stop_token stop) { process(stop); }) {}
+Value Session::connectionState(bool panic) const {
+    if (!autoConnect || !plan) return {};
+    auto state = devices.startupState();
+    put(state, "scene", Text(sceneId));
+    put(state, "panic", panic);
+    return state;
+}
+bool Session::saveState(const Value& connections) {
+    const bool saved = connections.isVoid() || connectionFile.replaceWithText(json(connections));
+    return plugins.save(plan, sceneId) && saved;
+}
+bool Session::flush() {
+    return saveState(connectionState(muted()));
+}
+bool Session::shutdown() {
+    if (!audio.joinable()) return true;
+    // Stop all sound immediately. Save the user's mute state and open ports
+    // as they were before shutdown, even when a plug-in takes time to save.
+    const bool panic = engine.panic.exchange(true);
+    audio.request_stop();
+    audio.join();
+    const auto connections = connectionState(panic);
+    devices.stopAll();
+    const bool saved = saveState(connections);
+    plugins.closeAll();
+    return saved;
+}
+Session::~Session() {
+    shutdown();
+}
+
+void Session::process(std::stop_token stop) {
+    using Clock = std::chrono::steady_clock;
+    _mm_setcsr(_mm_getcsr() | 0x8040);
+    AudioPriority priority;
+    PeriodicClock timer;
+    if (!timer.start()) {
+        clockFailed = true;
+        return;
+    }
+    auto lastTime = Clock::now();
+    float average = 0;
+    while (!stop.stop_requested()) {
+        if (!timer.wait()) {
+            clockFailed = true;
+            return;
+        }
+        const auto begin = Clock::now();
+        if (begin - lastTime > std::chrono::milliseconds(9)) ++late;
+        lastTime = begin;
+        engine.process(transport::quantum);
+        const float duration = std::chrono::duration<float, std::milli>(Clock::now() - begin).count();
+        average += .05f * (duration * 20.f - average);
+        cpu = average;
+    }
+}
+
+void Session::sync(const Value& scene, bool force, int tx) {
+    const auto graph = parseScene(scene);
+    auto mode = Backend::native; // 0.1 scenes referenced the unsigned driver directly.
+    if (scene["backend"] == "cable")
+        mode = Backend::cable;
+    else if (scene["backend"] == "banana")
+        mode = Backend::banana;
+    else if (!scene["backend"].isVoid() && scene["backend"] != "native")
+        throw GraphError("未知的虚拟音频后端");
+    const auto id = str(scene["id"]);
+    const bool changingScene = id != sceneId;
+    if (plan && !force && !changingScene && mode == devices.backend && plan->structurallyEqual(graph)) {
+        plan->setControls(graph);
+    } else {
+        plugins.save(plan, sceneId);
+        auto next = std::make_unique<Plan>(
+            graph, [&](const Id& key, Kind kind) { return devices.bind(key, kind); },
+            [&](Slot& slot, int rate, int channels) { return plugins.create(slot, rate, channels, id); });
+        plugins.closeAll();
+        if (changingScene && devices.live) devices.stopAll();
+        devices.activate(graph, mode);
+        const bool starting = plan == nullptr;
+        plan = engine.publish(std::move(next));
+        sceneId = id;
+        if (starting && autoConnect) {
+            const auto previous = juce::JSON::parse(connectionFile);
+            if (connectionFile.existsAsFile() && !previous["open"].isArray())
+                error(post, Text::fromUTF8("设备连接记录损坏，请逐路确认"));
+            else if (!connectionFile.existsAsFile() ||
+                     (previous.isObject() && str(previous["scene"]) == id)) {
+                if (bool(previous["panic"])) {
+                    engine.panic = true;
+                    post(object({{"type", "safety"}, {"panic", true}}));
+                }
+                devices.restore(previous);
+            }
+        }
+        failedPlugins.clear();
+        post(devices.status());
+    }
+    // Rebuild passes last itself. juce::var releases its old object
+    // before copying, so self-assignment could destroy the only scene reference.
+    if (&scene != &last) last = scene;
+    snapshot(tx);
+    miniState(horizontal);
+}
+
+void Session::snapshot(int tx) {
+    auto faults = object(), latency = object(), samples = object(), wireDelay = object(),
+         alignMain = object();
+    latencyChanged = false;
+    for (const auto& w : plan->config().wires) {
+        const int delay = plan->wireDelay(w.id);
+        if (delay) put(wireDelay, Text(w.id), delay);
+    }
+    for (const auto& n : plan->config().nodes) {
+        put(latency, Text(n.id), plan->latency(n.id));
+        for (const auto& s : n.slots) {
+            const auto& slot = plan->plugin(s.id);
+            auto* fx = slot.effect.get();
+            if (fx) {
+                put(samples, Text(s.id), slot.alignDry.frames());
+                if (fx->latency() != slot.alignDry.frames()) latencyChanged = true;
+            }
+            if (slot.alignMain.frames()) put(alignMain, Text(s.id), slot.alignMain.frames());
+            if (!s.error.empty()) put(faults, Text(s.id), Text(s.error));
+            if (auto* vst = dynamic_cast<Vst*>(fx); vst && vst->failed()) {
+                failedPlugins.insert(s.id);
+                put(faults, Text(s.id), Text::fromUTF8("插件处理异常"));
+            }
+        }
+    }
+    post(object({{"type", "ack"},
+                 {"tx", tx},
+                 {"faults", faults},
+                 {"latency", latency},
+                 {"samples", samples},
+                 {"wireDelay", wireDelay},
+                 {"alignMain", alignMain},
+                 {"latencyChanged", latencyChanged}}));
+}
+void Session::fail(int tx, const Text& why, const std::vector<Id>& ids) {
+    if (!tx) {
+        error(post, why);
+        return;
+    }
+    auto path = array();
+    for (const auto& id : ids) path.append(Text(id));
+    post(object({{"type", "reject"}, {"tx", tx}, {"error", why}, {"path", path}}));
+}
+void Session::suspend(const Text& reason) {
+    engine.panic = true;
+    devices.holdAll();
+    post(object({{"type", "safety"}, {"panic", true}, {"reason", reason}}));
+    post(devices.status());
+    miniState(horizontal);
+}
+
+void Session::command(const Value& msg) {
+    const auto action = msg["type"].toString();
+    const auto id = str(msg["id"]);
+    const int tx = int(msg["tx"]);
+    try {
+        if (action == "ready" || action == "refresh") {
+            devices.refresh();
+            lastDevices = juce::Time::getMillisecondCounterHiRes();
+        }
+        if (action == "ready") {
+            subscribed = true;
+            post(devices.status());
+            post(object({{"type", "safety"}, {"panic", muted()}}));
+            plugins.catalog();
+        } else if (action == "refresh") {
+            post(devices.status());
+        } else if (action == "sync") {
+            sync(msg["scene"], false, tx);
+        } else if (action == "panic") {
+            if (!msg["value"].isBool()) throw GraphError("静音指令无效");
+            engine.panic = clockStopped || bool(msg["value"]);
+            post(object({{"type", "safety"}, {"panic", muted()}}));
+            miniState(horizontal);
+            if (clockStopped) throw GraphError("音频时钟已停止，请重启应用");
+        } else if (action == "resetFolders") {
+            plugins.changeFolders({});
+        } else if (action == "removeFolder" && msg["index"].isInt() && int(msg["index"]) >= 0) {
+            plugins.changeFolders({}, int(msg["index"]));
+        } else if (action == "scan") {
+            plugins.scan();
+        } else if (action == "rebuild" && plan) {
+            sync(last, true, 0);
+        } else if (action == "resume") {
+            if (clockStopped) throw GraphError("音频时钟已停止，请重启应用");
+            devices.resume(id);
+            post(devices.status());
+        } else if (action == "hold") {
+            devices.hold(id);
+            post(devices.status());
+        } else if (action == "editor" && plan) {
+            plugins.open(id, *plan);
+        } else if (action == "deleteStates" && plan) {
+            const auto removed = str(msg["scene"]["id"]);
+            if (!removed.empty() && removed != sceneId)
+                plugins.deleteStates(removed, parseScene(msg["scene"]));
+        } else if (action == "copyStates" && plan) {
+            plugins.save(plan, sceneId);
+            plugins.copyStates(sceneId, id, plan->config());
+        } else if (action == "clearClip" && plan) {
+            for (const auto& n : plan->config().nodes)
+                if (id.empty() || n.id == id) plan->params(n.id).meter.clip = false;
+        }
+    } catch (const GraphError& e) {
+        fail(tx, Text::fromUTF8(e.what()), e.path);
+    } catch (const std::exception&) {
+        fail(tx, Text::fromUTF8("宿主无法处理该操作，原配置已保留"), {});
+    }
+}
+
+int Session::pins() const {
+    int count = 0;
+    if (const auto* list = last["nodes"].getArray())
+        for (const auto& n : *list)
+            if (bool(n["pinned"]) && n["kind"] == "mixer") ++count;
+    return count;
+}
+void Session::miniState(bool row) {
+    horizontal = row;
+    if (!last.isVoid())
+        post(object(
+            {{"type", "miniState"}, {"scene", last}, {"panic", engine.panic.load()}, {"horizontal", row}}));
+}
+void Session::meters() {
+    Value levels = array();
+    if (plan)
+        for (const auto& n : plan->config().nodes) {
+            auto& m = plan->params(n.id).meter;
+            auto values = array();
+            values.append(Text(n.id));
+            for (auto& peak : m.peak) values.append(decibels(peak.exchange(0.f)));
+            values.append(m.clip.load());
+            values.append(m.reduction.load());
+            for (auto& rms : m.rms) values.append(decibels(rms.load()));
+            levels.append(values);
+        }
+    post(object({{"type", "meters"},
+                 {"levels", levels},
+                 {"cpu", cpu.load()},
+                 {"late", int(late.load())},
+                 {"drops", int(late.load() + devices.errors())}}));
+}
+void Session::tick() {
+    engine.collect();
+    if (!subscribed) return;
+    if (clockFailed.exchange(false)) {
+        clockStopped = true;
+        suspend(Text::fromUTF8("音频时钟已停止，请重启应用"));
+    }
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    if (now - lastTelemetry >= 1000. / 30) {
+        if (now - lastTelemetry > 100)
+            lastTelemetry = now;
+        else
+            lastTelemetry += 1000. / 30;
+        meters();
+        plugins.poll(plan, sceneId);
+    }
+    if (now - lastDevices > 1500) {
+        lastDevices = now;
+        devices.refresh();
+        post(devices.status());
+        bool changed = false, needsUpdate = false;
+        if (plan)
+            for (const auto& n : plan->config().nodes)
+                for (const auto& slot : n.slots) {
+                    const auto& effect = plan->plugin(slot.id);
+                    auto* vst = dynamic_cast<Vst*>(effect.effect.get());
+                    if (vst && vst->failed() && !failedPlugins.contains(slot.id)) changed = true;
+                    if (vst && vst->latency() != effect.alignDry.frames()) needsUpdate = true;
+                }
+        if (changed || latencyChanged != needsUpdate) snapshot(0);
+    }
+}
+} // namespace kotoa

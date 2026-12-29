@@ -1,0 +1,167 @@
+import { describe, expect, it } from 'vitest'
+import {
+  checkScene,
+  feedbackPath,
+  impact,
+  newNode,
+  nodeOf,
+  removePlugin,
+  slotFor,
+  stock,
+  template,
+  rebind,
+  virtualDevices,
+  trace,
+  type Wire,
+} from '../src/model'
+import { align, arrange, bounds, cable, input, magnet, output, size } from '../src/geometry'
+
+describe('routing', () => {
+  it('templates are valid, fixed IDs are stable per scene', () => {
+    for (const call of [false, true]) {
+      const scene = template(call)
+      checkScene(scene)
+      for (const w of scene.wires) expect(cable(scene, w).d).not.toMatch(/NaN|undefined/)
+    }
+  })
+  it('distinguishes an audible source and a sidechain control', () => {
+    const g = template()
+    const meeting = trace(g, 'meeting')
+    expect(meeting.echo).toBe(false)
+    expect(meeting.heard.map((s) => s.id)).toEqual(['usb'])
+    const mix = trace(g, 'music')
+    expect(mix.heard.map((s) => s.id)).toEqual(['player'])
+    expect(mix.nodes.has('voice')).toBe(true)
+    expect(mix.mainNodes.has('voice')).toBe(false)
+    expect(mix.mainNodes.has('music')).toBe(true)
+    const phones = trace(g, 'phones')
+    expect(phones.nodes.has('voice')).toBe(false)
+    expect(phones.wires.has('voice-music')).toBe(false)
+    expect(phones.heard.map((s) => s.id).sort()).toEqual(['player', 'return'])
+    expect(trace(g, 'obs').heard).toHaveLength(3)
+    expect(trace(g, 'meeting', {}, new Set(['mic:1'])).heard).toHaveLength(0)
+    nodeOf(g, 'voice').mute = true
+    expect(trace(g, 'meeting').heard).toHaveLength(0)
+    expect(trace(g, 'music').nodes.has('voice')).toBe(true)
+    g.wires.find((w) => w.plugin)!.tap = 'post'
+    expect(trace(g, 'music').nodes.has('voice')).toBe(false)
+  })
+  it('includes all references of one output in echo detection', () => {
+    const g = template()
+    g.nodes.push({ ...nodeOf(g, 'meeting'), id: 'second' })
+    g.wires.push({ id: 'echo', from: 'call', to: 'second', tap: 'post' })
+    checkScene(g)
+    expect(trace(g, 'meeting').echo).toBe(true)
+    expect(trace(g, 'second').echo).toBe(true)
+    g.nodes.push({ ...nodeOf(g, 'return'), id: 'copy' })
+    g.wires.push({ id: 'duplicate', from: 'copy', to: 'meeting', tap: 'post' })
+    expect(trace(g, 'meeting').sources).toHaveLength(2)
+  })
+  it('keeps the single cable independent of OBS and follows a rebound conference app', () => {
+    const g = template()
+    expect(g.backend).toBe('cable')
+    expect(nodeOf(g, 'obs').device).toBe('obs:1')
+    expect(nodeOf(g, 'meeting').device).toBe('mic:1')
+    const id = 'process:c:/apps/meeting.exe'
+    rebind(g, 'return', { id, name: 'meeting.exe', kind: 'source', state: 'online' })
+    g.wires.push({ id: 'call-echo', from: 'call', to: 'meeting', tap: 'post' })
+    checkScene(g)
+    expect(nodeOf(g, 'meeting').returnDevice).toBe(id)
+    expect(trace(g, 'meeting').echo).toBe(true)
+    expect(virtualDevices('cable').length).toBe(5)
+    expect(virtualDevices('banana').length).toBe(8)
+    expect(virtualDevices('native').length).toBe(12)
+    for (const invalid of ['obs:1', 'process:', 'mic:2']) {
+      nodeOf(g, 'player').device = invalid
+      expect(() => checkScene(g)).toThrow()
+    }
+  })
+  it('traces through active auxiliary inputs only as far as a mid-chain tap', () => {
+    const g = template()
+    const music = nodeOf(g, 'music')
+    music.slots.unshift(slotFor(stock[1], 'before'))
+    const w = g.wires.find((w) => w.id === 'music-monitor')!
+    w.tap = 'after:before'
+    expect(trace(g, 'phones').nodes.has('voice')).toBe(false)
+    music.slots.reverse()
+    expect(trace(g, 'phones').nodes.has('voice')).toBe(true)
+    expect(trace(g, 'phones', { compress: '缺失插件' }).nodes.has('voice')).toBe(false)
+    music.slots[0].bypass = true
+    expect(trace(g, 'phones').nodes.has('voice')).toBe(false)
+    expect(removePlugin(g, 'compress', stock[2])).toBe(0)
+    expect(removePlugin(g, 'compress')).toBe(1)
+    expect(removePlugin(g, 'before')).toBe(1)
+    checkScene(g)
+  })
+  it('rejects indirect feedback through a bypassed plugin', () => {
+    const g = template()
+    nodeOf(g, 'music').slots[0].bypass = true
+    expect(feedbackPath(g, 'music', 'voice')).toEqual(['music', 'voice', 'music'])
+    expect(feedbackPath(g, 'music', 'music')).toEqual(['music', 'music'])
+    expect(feedbackPath(g, 'music', 'meeting')).toBeNull()
+    g.wires.push({ id: 'cycle', from: 'music', to: 'voice', tap: 'post' })
+    expect(() => checkScene(g)).toThrow('反馈')
+  })
+  it('rejects arbitrary source taps, dangling buses, duplicate wires and bad levels', () => {
+    for (const w of [
+      { id: 'bad', from: 'usb', to: 'music', tap: 'pre' },
+      { id: 'bad', from: 'usb', to: 'music', tap: 'post', bus: 4, plugin: 'compress' },
+      { id: 'bad', from: 'voice', to: 'music', tap: 'after:missing' },
+      { id: 'bad', from: 'meeting', to: 'music', tap: 'post' },
+      { ...template().wires[0], id: 'bad' },
+    ] as Wire[]) {
+      const g = template()
+      g.wires.push(w)
+      expect(() => checkScene(g)).toThrow()
+    }
+    const bad = template()
+    bad.nodes[0].db = NaN
+    expect(() => checkScene(bad)).toThrow()
+  })
+  it('reports plugin impact without including a dry monitor', () => {
+    const routes = impact(template(), 'compress')
+    expect(routes.nodes.has('obs')).toBe(true)
+    expect(routes.nodes.has('phones')).toBe(false)
+    expect(routes.nodes.has('meeting')).toBe(false)
+  })
+  it('revisits a mixer when a second route reaches it before the sidechain', () => {
+    const g = template()
+    expect(impact(g, 'gate').nodes.has('phones')).toBe(false)
+    g.wires.push({ id: 'also-main', from: 'voice', to: 'music', tap: 'post' })
+    checkScene(g)
+    expect(impact(g, 'gate').nodes.has('phones')).toBe(true)
+    const t = trace(g, 'phones')
+    expect(t.mainNodes.has('voice')).toBe(true)
+  })
+})
+
+describe('layout', () => {
+  it('places cascades below primary strips and no cards overlap', () => {
+    const g = template()
+    g.nodes.push(newNode('mixer', '总线', { id: 'extra' }))
+    g.wires.push({ id: 'new', from: 'master', to: 'extra', tap: 'post' })
+    arrange(g)
+    for (const w of g.wires.filter((w) => !w.plugin)) {
+      const a = nodeOf(g, w.from),
+        b = nodeOf(g, w.to)
+      expect(a.y + size(a).h).toBeLessThan(b.y)
+    }
+    for (const a of g.nodes)
+      for (const b of g.nodes)
+        if (a !== b && a.y === b.y && a.x <= b.x) expect(a.x + size(a).w).toBeLessThan(b.x)
+    expect(bounds(g.nodes).w).toBeGreaterThan(700)
+  })
+  it('follows a sidechain instance when the slot moves', () => {
+    const s = template(),
+      music = nodeOf(s, 'music')
+    const before = input(music, 'compress')
+    music.slots.unshift(slotFor(stock[0], 'extra'))
+    const after = input(music, 'compress')
+    expect(after.y - before.y).toBe(28)
+    expect(magnet(s, after, 1)?.plugin).toBe('compress')
+    expect(output(music, 'raw').x).toBe(music.x + size(music).w)
+    const snapped = align(music, [nodeOf(s, 'voice')], 355, 178, 1)
+    expect(snapped.y).toBe(176)
+    expect(snapped.x % 16).toBe(0)
+  })
+})

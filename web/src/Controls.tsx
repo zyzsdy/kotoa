@@ -1,0 +1,470 @@
+import { tr, hostText } from './i18n'
+import { useEffect, useRef, type CSSProperties } from 'react'
+import {
+  AudioLines,
+  ChevronDown,
+  CircleDot,
+  Link2,
+  Mic2,
+  Music2,
+  Radio,
+  Headphones,
+  AppWindow,
+  Monitor,
+  Star,
+  Volume2,
+  VolumeX,
+} from 'lucide-react'
+import { native, send, subscribeMeters } from './bridge'
+import {
+  adjust,
+  confirmAction,
+  focus,
+  locked,
+  menu,
+  patch,
+  promptText,
+  read,
+  select,
+  toggleTrace,
+  updateNode,
+  useStudio,
+} from './studio'
+import {
+  nameOf,
+  dbText,
+  deviceLabel,
+  isVirtual,
+  isObs,
+  isProcess,
+  layoutText,
+  rateText,
+  refs,
+  type Track,
+  type Device,
+} from './model'
+
+export const tint = (color: string) =>
+  ({ '--accent': 'light-dark(color-mix(in srgb,' + color + ' 64%, #002644),' + color + ')' }) as CSSProperties
+export function Logo() {
+  return (
+    <div className="logo">
+      <span>
+        <AudioLines size={20} strokeWidth={1.8} />
+      </span>
+      Kotoa
+    </div>
+  )
+}
+export function NodeIcon({ node: n, size = 18 }: { node: Track; size?: number }) {
+  const Icon =
+    n.kind === 'mixer'
+      ? AudioLines
+      : isObs(n.device)
+        ? Monitor
+        : isProcess(n.device)
+          ? n.id === 'return'
+            ? Radio
+            : AppWindow
+          : n.device === 'play:2'
+            ? Radio
+            : n.device.startsWith('play:')
+              ? Music2
+              : n.kind === 'source'
+                ? Mic2
+                : n.device.startsWith('mic:')
+                  ? Radio
+                  : Headphones
+  return <Icon size={size} strokeWidth={2.1} />
+}
+export function Name({ node: n }: { node: Track }) {
+  return (
+    <strong
+      className="node-name"
+      title={nameOf(n) + tr(' · 双击重命名')}
+      onDoubleClick={(e) => {
+        e.stopPropagation()
+        rename(n)
+      }}
+    >
+      {nameOf(n)}
+    </strong>
+  )
+}
+export function rename(n: Track) {
+  if (locked(read())) return
+  promptText(tr('重命名'), nameOf(n), (name) => updateNode(n.id, { name, preset: false }))
+}
+export function Pin({ node: n, full = false }: { node: Track; full?: boolean }) {
+  const active = n.pinned
+  return (
+    <button
+      className={'pin ' + (active ? 'on' : '')}
+      aria-label={active ? tr('取消固定') : tr('固定至直播控台')}
+      title={active ? tr('从直播控台取消固定') : tr('固定至直播控台')}
+      aria-pressed={active}
+      disabled={locked(read())}
+      onClick={() => updateNode(n.id, { pinned: !active })}
+    >
+      <Star size={13} fill={active ? 'currentColor' : 'none'} />
+      {full && (active ? tr('已固定') : tr('未固定'))}
+    </button>
+  )
+}
+
+const pct = (v: number) => Math.min(100, Math.max(0, ((v + 60) * 100) / 60))
+export function Meter({
+  node,
+  horizontal = false,
+  wide = false,
+}: {
+  node: Track
+  horizontal?: boolean
+  wide?: boolean
+}) {
+  const el = useRef<HTMLButtonElement>(null)
+  const count = horizontal ? 1 : node.channels
+  useEffect(() => {
+    const host = el.current!
+    const bars = Array.from(host.children) as HTMLElement[]
+    const peak = [-120, -120],
+      hold = [0, 0],
+      current = [-120, -120]
+    let last = performance.now()
+    return subscribeMeters(node.id, (frame) => {
+      const now = performance.now(),
+        delta = Math.min(200, now - last) / 1000
+      last = now
+      host.classList.toggle('clipped', frame[3])
+      for (let i = 0; i < bars.length; i++) {
+        const level = horizontal ? Math.max(frame[1], frame[2]) : i === 0 ? frame[1] : frame[2]
+        current[i] = Math.max(level, current[i] - delta * 62)
+        if (level >= peak[i]) {
+          peak[i] = level
+          hold[i] = now + 1200
+        }
+        if (now > hold[i]) peak[i] = Math.max(level, peak[i] - delta * 30)
+        bars[i].style.setProperty('--v', pct(current[i]) + '%')
+        bars[i].style.setProperty('--peak', pct(peak[i]) + '%')
+      }
+    })
+  }, [node.id, count, horizontal])
+  return (
+    <button
+      className={'meter ' + (horizontal ? 'horizontal ' : '') + (wide ? 'wide' : '')}
+      ref={el}
+      aria-label={nameOf(node) + tr(' 电平，点击清除削波')}
+      title={tr('峰值保持 1.2 秒 · 点击清除削波')}
+      onClick={() => send('clearClip', { id: node.id })}
+    >
+      {Array.from({ length: count }, (_, i) => (
+        <span key={i}>
+          <i />
+          <b />
+        </span>
+      ))}
+    </button>
+  )
+}
+
+// +12 → 0 occupies the top quarter of the travel. Reserve most of the
+// remaining space for precise adjustments in the usual broadcast range.
+const fromDb = (db: number) => (db < -24 ? ((db + 60) * 0.2) / 36 : 0.2 + ((db + 24) * 0.8) / 36)
+const toDb = (t: number) => (t < 0.2 ? (t * 36) / 0.2 - 60 : ((t - 0.2) * 36) / 0.8 - 24)
+export function Fader({
+  node: n,
+  horizontal = false,
+  large = false,
+}: {
+  node: Track
+  horizontal?: boolean
+  large?: boolean
+}) {
+  const start = useRef<
+    { key: string; rect: DOMRect; origin: number; db: number; fine: boolean; last: number } | undefined
+  >(undefined)
+  const slider = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = slider.current!
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault()
+      e.stopPropagation()
+      const node = read().scene.nodes.find((d) => d.id === n.id)
+      if (node) adjust(n.id, node.db - Math.sign(e.deltaY) * (e.ctrlKey ? 0.05 : e.shiftKey ? 0.2 : 1))
+    }
+    el.addEventListener('wheel', wheel, { passive: false })
+    return () => el.removeEventListener('wheel', wheel)
+  }, [n.id])
+  const move = (x: number, y: number, fine: boolean) => {
+    const drag = start.current
+    if (!drag) return
+    const { rect, key } = drag
+    const at = horizontal ? x : -y
+    if (drag.fine !== fine) {
+      drag.origin = drag.last
+      drag.db = read().scene.nodes.find((node) => node.id === n.id)?.db ?? n.db
+      drag.fine = fine
+    }
+    drag.last = at
+    // Use pointer travel in CSS pixels for fine mode, regardless of canvas zoom.
+    const pixels = at - drag.origin
+    const t = fromDb(drag.db) + pixels / (horizontal ? rect.width : rect.height)
+    adjust(n.id, fine ? drag.db + Math.trunc(pixels) * 0.05 : toDb(Math.min(1, Math.max(0, t))), key)
+  }
+  return (
+    <div
+      ref={slider}
+      tabIndex={0}
+      role="slider"
+      aria-orientation={horizontal ? 'horizontal' : 'vertical'}
+      aria-label={nameOf(n) + tr(' 输出增益')}
+      aria-valuemin={-60}
+      aria-valuemax={12}
+      aria-valuenow={n.db}
+      aria-valuetext={dbText(n.db)}
+      title={tr('双击归零 · 滚轮调节 · Shift 0.2 dB · Ctrl 0.05 dB')}
+      className={'fader ' + (horizontal ? 'horizontal ' : '') + (large ? 'large' : '')}
+      style={{ '--gain': fromDb(n.db) * 100 + '%' } as CSSProperties}
+      onPointerDown={(e) => {
+        if (e.button !== 0) return
+        const rect = e.currentTarget.querySelector('span')!.getBoundingClientRect()
+        const grabbed = (e.target as Element).closest('b')
+        const last = horizontal ? e.clientX : -e.clientY
+        const relative = grabbed || e.ctrlKey
+        start.current = {
+          key: crypto.randomUUID(),
+          rect,
+          last,
+          fine: e.ctrlKey,
+          origin: relative ? last : horizontal ? rect.left : -rect.bottom,
+          db: relative ? n.db : -60,
+        }
+        e.currentTarget.setPointerCapture(e.pointerId)
+        if (!relative) move(e.clientX, e.clientY, false)
+      }}
+      onPointerMove={(e) => {
+        if (start.current) move(e.clientX, e.clientY, e.ctrlKey)
+      }}
+      onLostPointerCapture={() => {
+        start.current = undefined
+      }}
+      onDoubleClick={() => adjust(n.id, 0)}
+      onKeyDown={(e) => {
+        const delta = e.ctrlKey ? 0.05 : e.shiftKey ? 0.2 : 1
+        if (['ArrowUp', 'ArrowRight', 'ArrowLeft', 'ArrowDown', 'Home', 'End', '0'].includes(e.key)) {
+          e.preventDefault()
+          adjust(
+            n.id,
+            e.key === 'Home'
+              ? -60
+              : e.key === 'End'
+                ? 12
+                : e.key === '0'
+                  ? 0
+                  : n.db + (['ArrowUp', 'ArrowRight'].includes(e.key) ? delta : -delta),
+          )
+        }
+      }}
+    >
+      <span>
+        <i />
+        <b />
+      </span>
+    </div>
+  )
+}
+export function Mute({
+  node: n,
+  large = false,
+  small = false,
+}: {
+  node: Track
+  large?: boolean
+  small?: boolean
+}) {
+  return (
+    <button
+      aria-label={nameOf(n) + (n.mute ? tr(' 取消静音') : tr(' 静音'))}
+      aria-pressed={n.mute}
+      className={'mute ' + (n.mute ? 'active ' : '') + (large ? 'big' : '')}
+      onClick={() => updateNode(n.id, { mute: !n.mute })}
+    >
+      {!small && (n.mute ? <VolumeX size={large ? 19 : 15} /> : <Volume2 size={large ? 19 : 15} />)}
+      {n.mute ? tr('已静音') : tr('静音')}
+    </button>
+  )
+}
+export function Gain({ node: n }: { node: Track }) {
+  return (
+    <button className="db" title={tr('双击归零')} onDoubleClick={() => adjust(n.id, 0)}>
+      {dbText(n.db)}
+    </button>
+  )
+}
+export function Format({ node: n }: { node: Track }) {
+  return (
+    <button className="format" title={tr('在检查器设置音频格式')} onClick={() => select([n.id])}>
+      {rateText(n.rate)} · {layoutText(n.channels)}
+      <ChevronDown size={10} />
+    </button>
+  )
+}
+
+export function DeviceActions({ node: n }: { node: Track }) {
+  const s = useStudio()
+  const delay = s.latency[n.id]
+  return (
+    <div className="device-actions">
+      <button
+        className={'trace-button ' + (s.trace === n.id ? 'active' : '')}
+        onClick={() => toggleTrace(n.id)}
+      >
+        <CircleDot size={12} />
+        {s.trace === n.id ? tr('退出溯源') : tr('逆向溯源')}
+      </button>
+      <span title={tr('引擎内路径延迟，不含设备缓冲')}>
+        {delay !== undefined ? delay.toFixed(1) + ' ms' : '— ms'}
+      </span>
+    </div>
+  )
+}
+export function guardState(s: ReturnType<typeof read>, n: Track) {
+  const device = s.devices.find((d) => d.id === n.device)
+  return native ? (device?.state ?? (n.device.startsWith('unbound:') ? 'unbound' : 'offline')) : 'online'
+}
+export function Resume({ device: d }: { device: Device }) {
+  const s = useStudio()
+  const start = () => {
+    if (s.scene.backend === 'banana' && isVirtual(d.id) && !s.bananaConnected)
+      confirmAction(
+        tr('连接 Voicemeeter Banana？'),
+        tr(
+          '将自动启动或连接 Banana 并接管 B1、B2。未确认的虚拟麦克风保持静音。断开 Banana 后，Banana 将恢复自身路由。',
+        ),
+        tr('连接 Banana'),
+        () => send('resume', { id: d.id }),
+      )
+    else send('resume', { id: d.id })
+  }
+  return (
+    <button
+      className="resume"
+      title={hostText(d.detail || '') || tr('只恢复此设备的所有引用')}
+      disabled={d.detail === '连接中'}
+      onClick={start}
+    >
+      {d.detail === '连接中'
+        ? tr('连接中')
+        : d.detail?.includes('失败')
+          ? tr('重试连接')
+          : d.kind === 'source'
+            ? tr('确认采集')
+            : isObs(d.id)
+              ? tr('确认发送')
+              : tr('确认恢复发声')}
+    </button>
+  )
+}
+export function EndpointCard({ node: n }: { node: Track }) {
+  const s = useStudio()
+  const d = s.devices.find((it) => it.id === n.device)
+  const status = guardState(s, n),
+    list = refs(s.scene, n)
+  const source = n.kind === 'source'
+  const label = deviceLabel(n, d)
+  const subtitle =
+    native && isObs(n.device) && status === 'online'
+      ? (d?.listening ? tr('已连接 · ') : tr('等待 OBS · ')) + d?.name
+      : label
+  const connectionLabel = !native ? tr('离线预览') : d?.active ? tr('音频流已打开') : tr('已连接')
+  return (
+    <>
+      {source && <span className="stripe" />}
+      <div className="device-heading">
+        {source && (
+          <span className="device-symbol">
+            <NodeIcon node={n} />
+          </span>
+        )}
+        <div className="device-text">
+          <div className="device-title">
+            <Name node={n} />
+            {list.length > 1 && (
+              <button
+                className="references"
+                onClick={() => focus(list[(list.indexOf(n) + 1) % list.length].id)}
+              >
+                <Link2 size={11} />
+                {tr('引用 ×')}
+                {list.length}
+              </button>
+            )}
+          </div>
+          <div className="sub" title={label}>
+            {subtitle}
+          </div>
+        </div>
+        {!source && status !== 'online' && (
+          <button
+            className="icon trace-icon"
+            title={s.trace === n.id ? tr('退出溯源') : tr('逆向溯源')}
+            onClick={() => toggleTrace(n.id)}
+          >
+            <CircleDot size={16} />
+          </button>
+        )}
+      </div>
+      {status === 'online' ? (
+        <>
+          <div className="device-level">
+            {source && (
+              <span className="device-state">
+                <i className={native ? 'led' : 'led off'} />
+                {connectionLabel}
+              </span>
+            )}
+            <Meter node={n} horizontal />
+          </div>
+          {!source && <DeviceActions node={n} />}
+        </>
+      ) : (
+        <div className={'device-fault ' + status}>
+          <span title={hostText(d?.detail || '')}>
+            {status === 'guarded'
+              ? d?.detail?.includes('失败')
+                ? tr('打开失败')
+                : hostText(d?.detail || '') || tr('安全静音中')
+              : status === 'unbound'
+                ? isProcess(n.device)
+                  ? tr('未选择应用')
+                  : tr('未选择设备')
+                : isProcess(n.device)
+                  ? tr('应用已退出')
+                  : isVirtual(n.device)
+                    ? tr('端点不可用')
+                    : tr('设备已断开')}
+          </span>
+          {status === 'guarded' && d ? (
+            <Resume device={d} />
+          ) : (
+            <button onClick={() => select([n.id])}>
+              {isProcess(n.device) ? tr('选择应用') : tr('选择设备')}
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  )
+}
+
+export function openEffect(n: Track, id: string, el: HTMLElement) {
+  const p = n.slots.find((f) => f.id === id)!
+  if (read().faults[p.id]) {
+    select([n.id])
+    return
+  }
+  if (p.type.startsWith('vst:') && native) {
+    send('editor', { id })
+    patch({ menu: undefined })
+  } else menu({ kind: 'settings', node: n.id, slot: id }, el)
+}

@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace kotoa {
+using Id = std::string;
+constexpr int clockRate = 48000;
+constexpr int maxBlock = 512;
+constexpr int fadeFrames = clockRate / 100;
+using Channel = std::array<float, maxBlock>;
+
+struct Block {
+    std::array<Channel, 2> data{};
+    Channel& operator[](int c) noexcept { return data[c]; }
+    const Channel& operator[](int c) const noexcept { return data[c]; }
+    void clear(int frames) noexcept {
+        for (auto& channel : data) std::fill_n(channel.data(), frames, 0.f);
+    }
+};
+
+inline float gain(float db) noexcept {
+    return db <= -60 ? 0.f : std::pow(10.f, db / 20.f);
+}
+inline float decibels(float x) noexcept {
+    return x > 1.e-6f ? 20.f * std::log10(x) : -120.f;
+}
+
+// Integration over a common 48 kHz timeline. Never round each block in isolation.
+inline std::uint64_t frameAt(std::uint64_t tick, int rate) noexcept {
+    return tick * rate / clockRate;
+}
+
+struct Ramp {
+    float value = 0.f, target = 0.f, delta = 0.f;
+    int left = 0;
+    explicit Ramp(float initial = 0.f) : value(initial), target(initial) {}
+    void set(float end, int length) noexcept {
+        if (end == target) return;
+        target = end;
+        left = length;
+        delta = (target - value) / static_cast<float>(length);
+    }
+    float next() noexcept {
+        if (left > 0) {
+            if (--left == 0)
+                value = target;
+            else
+                value += delta;
+        }
+        return value;
+    }
+};
+
+// 64-tap causal windowed-sinc filter. Each wire retains its own history.
+// The two immutable coefficient banks are shared across all graphs.
+class Converter {
+  public:
+    static constexpr int taps = 64;
+    static constexpr int delay = taps / 2 + 2;
+    Converter(int from, int to);
+    void add(const Block& in, int inFrames, Block& out, int outFrames, int channels,
+             std::uint64_t clock) noexcept;
+
+  private:
+    using Kernel = std::array<float, taps>;
+    using Bank = std::vector<Kernel>;
+    static Bank makeBank(int from, int to);
+    int from, to;
+    const Bank* bank = nullptr;
+    std::array<std::array<float, taps + 4>, 2> history{};
+};
+
+struct Auxiliary {
+    int index = 1; // Actual plug-in input bus index, 0 is the main bus.
+    int channels = 2;
+    bool connected = false;
+    Block buffer;
+};
+
+// Integer-sample delay in the receiving bus's native rate. Only the graph
+// builder resizes the storage. A disabled delay owns no samples.
+class DelayLine {
+  public:
+    void prepare(int frames) {
+        line.resize(frames);
+        index = 0;
+    }
+    int frames() const noexcept { return int(line.size()); }
+    void apply(Block& block, int count) noexcept {
+        if (line.empty()) return;
+        for (int i = 0; i < count; ++i) {
+            std::swap(block[0][i], line[index][0]);
+            std::swap(block[1][i], line[index][1]);
+            if (++index == line.size()) index = 0;
+        }
+    }
+
+  private:
+    std::vector<std::array<float, 2>> line;
+    std::size_t index = 0;
+};
+
+struct Effect {
+    virtual ~Effect() = default;
+    virtual void process(Block& io, int frames, std::span<Auxiliary> aux) noexcept = 0;
+    virtual int latency() const noexcept { return 0; }
+    virtual float reduction() const noexcept { return 0.f; }
+    virtual bool failed() const noexcept { return false; }
+};
+
+struct Bus {
+    int index = 1;
+    int channels = 2;
+    bool operator==(const Bus&) const = default;
+};
+
+struct Slot {
+    Id id;
+    Id type;
+    bool bypass = false;
+    std::vector<Bus> buses;
+    // An empty reason means the processor is usable.
+    std::string error;
+};
+
+std::unique_ptr<Effect> builtin(Slot& slot, int rate, int channels);
+
+struct Meter {
+    std::atomic<float> peak[2]{}, rms[2]{}, reduction{};
+    std::atomic<bool> clip{false};
+    void measure(const Block& block, int count, float gr = 0.f) noexcept;
+};
+
+} // namespace kotoa
