@@ -35,7 +35,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
             if (temp.isEmpty() || !temp.equalsIgnoreCase(longFolder(output.getParentDirectory())) ||
                 output.exists() || !output.hasFileExtension("json"))
                 return 4;
-            const auto value = kotoa::Plugins::probe(juce::File(args[2]));
+            const auto value = kotoa::Plugins::probe(juce::File(args[2]), output);
             return output.replaceWithText(kotoa::json(value)) ? 0 : 3;
         } catch (...) {
             return 2;

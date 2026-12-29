@@ -5,47 +5,154 @@
 
 namespace kotoa {
 namespace {
-Text typeOf(const juce::PluginDescription& desc) {
+Text typeOf(juce::PluginDescription desc) {
+    // JUCE includes format, path and class ID. Preserve existing VST3 IDs
+    // and never share snapshots between two formats of the same product.
+    // VST2 install paths often differ only in case (VSTPlugins/VSTPlugIns).
+    if (desc.pluginFormatName == juce::VSTPluginFormat::getFormatName()) {
+        desc.fileOrIdentifier = desc.fileOrIdentifier.toLowerCase();
+        desc.name = desc.name.toLowerCase();
+    }
     return "vst:" + Text::toHexString(desc.createIdentifierString().hashCode64());
 }
-Value busesOf(juce::AudioPluginInstance& instance) {
+Text formatLabel(const juce::PluginDescription& desc) {
+    return desc.pluginFormatName == juce::VSTPluginFormat::getFormatName() ? "VST2" : "VST3";
+}
+bool validEffect(const Value& effect) {
+    const auto validWidth = [](const Value& width) {
+        return width.isInt() && (int(width) == 1 || int(width) == 2);
+    };
+    const auto* buses = effect["buses"].getArray();
+    if (!buses || buses->size() > 16 || !effect["vendor"].isString() || !effect["category"].isString() ||
+        !effect["name"].isString() || effect["name"].toString().trim().isEmpty())
+        return false;
+    int last = 0;
+    for (const auto& bus : *buses) {
+        if (!bus["index"].isInt() || int(bus["index"]) <= last || int(bus["index"]) > 16 ||
+            !validWidth(bus["channels"]) || !bus["name"].isString())
+            return false;
+        last = int(bus["index"]);
+    }
+    // Catalogs created before the multi-format scanner had no layout hints.
+    if (!effect.hasProperty("layouts")) return true;
+    const auto* layouts = effect["layouts"].getArray();
+    return layouts && !layouts->isEmpty() && layouts->size() <= 2 &&
+           std::all_of(layouts->begin(), layouts->end(), validWidth);
+}
+Value busesOf(juce::AudioPluginInstance& instance, std::vector<Bus>& inputs) {
     Value buses = array();
     for (int i = 1; i < instance.getBusCount(true) && i <= 16; ++i) {
         const auto* bus = instance.getBus(true, i);
         int count = bus->getDefaultLayout().size();
         if (!count) count = bus->getLastEnabledLayout().size();
         if (count < 1 || count > 2) continue;
+        inputs.push_back({i, count});
         buses.append(object({{"index", i}, {"channels", count}, {"name", bus->getName()}}));
     }
     return buses;
 }
-Text moduleRoot(bool common) {
-    const Text base =
-        juce::SystemStats::getEnvironmentVariable(common ? "CommonProgramFiles" : "LOCALAPPDATA", {});
-    return base + (common ? "\\VST3" : "\\Programs\\Common\\VST3");
+bool configureLayout(juce::AudioPluginInstance& instance, int channels, const std::vector<Bus>& inputs,
+                     bool fixedPins) {
+    auto layout = instance.getBusesLayout();
+    if (layout.inputBuses.isEmpty() || layout.outputBuses.isEmpty()) return false;
+    auto set = [](int n) { return n == 1 ? juce::AudioChannelSet::mono() : juce::AudioChannelSet::stereo(); };
+    for (auto& bus : layout.inputBuses) bus = juce::AudioChannelSet::disabled();
+    for (auto& bus : layout.outputBuses) bus = juce::AudioChannelSet::disabled();
+    layout.inputBuses.getReference(0) = set(channels);
+    layout.outputBuses.getReference(0) = set(channels);
+    int count = channels;
+    for (const auto& bus : inputs) {
+        if (bus.index < 1 || bus.index >= layout.inputBuses.size()) return false;
+        layout.inputBuses.getReference(bus.index) = set(bus.channels);
+        count += bus.channels;
+    }
+    // JUCE accepts any smaller VST2 layout by silencing extra pins. This
+    // would incorrectly classify a fixed 5.1 meter as a stereo one.
+    return count <= 30 &&
+           (fixedPins ? instance.getBusesLayout() == layout : instance.setBusesLayout(layout)) &&
+           instance.getTotalNumInputChannels() == count && instance.getTotalNumOutputChannels() == channels &&
+           instance.getMainBusNumInputChannels() == channels &&
+           instance.getMainBusNumOutputChannels() == channels;
 }
+struct LayoutInfo {
+    Value channels = array();
+    Value buses = array();
+};
+LayoutInfo inspectLayouts(juce::AudioPluginInstance& plugin, bool fixedPins) {
+    LayoutInfo info;
+    std::vector<Bus> inputs;
+    info.buses = busesOf(plugin, inputs);
+    for (const int channels : {1, 2})
+        if (configureLayout(plugin, channels, inputs, fixedPins)) info.channels.append(channels);
+    return info;
+}
+
+// JUCE creates each VST2 shell member during discovery. Inspect that
+// instance in place instead of opening every plug-in for a second pass.
+using Report = std::function<void(const Text&)>;
+class Vst2Scanner final : public juce::VSTPluginFormat {
+  public:
+    Vst2Scanner(juce::AudioPluginFormat& format, Report report) : loader(format), step(std::move(report)) {}
+    std::map<int, LayoutInfo> layouts;
+
+  private:
+    juce::AudioPluginFormat& loader;
+    Report step;
+    int index = 0;
+    void createPluginInstance(const juce::PluginDescription& desc, double rate, int frames,
+                              PluginCreationCallback callback) override {
+        if (desc.uniqueId) step(Text(++index) + "  " + desc.name);
+        Text why;
+        auto plugin = loader.createInstanceFromDescription(desc, rate, frames, why);
+        if (plugin) layouts.emplace(desc.uniqueId, inspectLayouts(*plugin, true));
+        callback(std::move(plugin), why);
+    }
+};
 std::vector<File> defaultFolders() {
-    return {File(moduleRoot(true)), File(moduleRoot(false))};
+    const auto programs = File::getSpecialLocation(File::globalApplicationsDirectory);
+    const auto common = File::getSpecialLocation(File::windowsProgramFilesCommon);
+    const auto local = File::getSpecialLocation(File::windowsLocalAppData).getChildFile("Programs/Common");
+    std::vector<File> paths{common.getChildFile("VST3"), local.getChildFile("VST3"),
+                            programs.getChildFile("Steinberg/VSTPlugins"),
+                            programs.getChildFile("VSTPlugins"), common.getChildFile("VST2")};
+    for (const auto& path : {common.getChildFile("Steinberg/VST2"), common.getChildFile("VSTPlugins"),
+                             programs.getChildFile("VST2"), local.getChildFile("VST2")})
+        if (path.isDirectory()) paths.push_back(path);
+    const auto registered =
+        juce::WindowsRegistry::getValue("HKEY_LOCAL_MACHINE\\Software\\VST\\VSTPluginsPath");
+    if (File::isAbsolutePath(registered)) {
+        const File path(registered);
+        if (!path.isRoot() && path.isDirectory() &&
+            std::find(paths.begin(), paths.end(), path) == paths.end())
+            paths.push_back(path);
+    }
+    return paths;
 }
 Value folderNames(const std::vector<File>& folders) {
     auto paths = array();
     for (const auto& folder : folders) paths.append(folder.getFullPathName());
     return paths;
 }
-void discover(const File& folder, std::vector<File>& list, std::stop_token stop, int depth = 0) {
-    if (depth > 12 || stop.stop_requested()) return;
-    for (const auto& file :
-         juce::RangedDirectoryIterator(folder, false, "*", File::findFilesAndDirectories)) {
-        if (stop.stop_requested()) return;
-        const auto child = file.getFile();
-        if (child.isSymbolicLink()) continue;
-        if (child.hasFileExtension("vst3"))
-            list.push_back(child);
-        else if (file.isDirectory())
-            discover(child, list, stop, depth + 1);
-    }
+bool waitingForInput(DWORD threadId) {
+    // Some shells show a folder picker even when launched with SW_HIDE.
+    // Inspect only this disposable probe's windows. Never answer for the user.
+    bool waiting = false;
+    EnumThreadWindows(
+        threadId,
+        [](HWND window, LPARAM context) -> BOOL {
+            wchar_t name[32]{};
+            if (IsWindowVisible(window) && GetClassNameW(window, name, 32) && wcscmp(name, L"#32770") == 0 &&
+                (GetDlgItem(window, IDOK) || GetDlgItem(window, IDYES))) {
+                *reinterpret_cast<bool*>(context) = true;
+                return FALSE;
+            }
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&waiting));
+    return waiting;
 }
-Value scanChild(const File& module, std::stop_token stop) {
+Value scanChild(const File& module, std::stop_token stop, const Report& report, const char*& failure) {
+    failure = "插件扫描失败";
     const auto executable = File::getSpecialLocation(File::currentExecutableFile).getFullPathName();
     juce::TemporaryFile temp(".json");
     const Text command = executable.quoted() + " --probe " + module.getFullPathName().quoted() + " " +
@@ -60,12 +167,32 @@ Value scanChild(const File& module, std::stop_token stop) {
                         CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process))
         return {};
     CloseHandle(process.hThread);
-    int timeout = 300;
+    // Only a new class buys more time. Keep the process bounded even if a
+    // broken shell never terminates its enumeration.
+    using namespace std::chrono;
+    const auto start = steady_clock::now();
+    auto deadline = start + 30s;
+    Text previous;
+    int dialogTicks = 0;
     while (WaitForSingleObject(process.hProcess, 100) == WAIT_TIMEOUT) {
-        if (stop.stop_requested() || --timeout == 0) {
-            TerminateProcess(process.hProcess, ERROR_TIMEOUT);
+        const auto now = steady_clock::now();
+        juce::FileInputStream input(temp.getFile());
+        if (input.openedOk() && input.getTotalLength() <= 1024) {
+            const auto status = input.readEntireStreamAsString();
+            if (status.startsWithChar('#') && status != previous) {
+                previous = status;
+                report(status.substring(1));
+                deadline = now + 30s;
+                dialogTicks = 0;
+            }
+        }
+        dialogTicks = waitingForInput(process.dwThreadId) ? dialogTicks + 1 : 0;
+        if (stop.stop_requested() || dialogTicks >= 10 || now >= deadline || now - start >= 5min) {
+            failure = dialogTicks >= 10 ? "插件需要交互，请先在厂商工具中完成设置" : "插件扫描超时";
+            TerminateProcess(process.hProcess, ERROR_CANCELLED);
             WaitForSingleObject(process.hProcess, 2000);
-            break;
+            CloseHandle(process.hProcess);
+            return {};
         }
     }
     DWORD code = 1;
@@ -76,34 +203,51 @@ Value scanChild(const File& module, std::stop_token stop) {
 }
 } // namespace
 
-Vst::Vst(std::unique_ptr<juce::AudioPluginInstance> p) : processor(std::move(p)) {}
+Vst::Vst(std::unique_ptr<juce::AudioPluginInstance> p) : processor(std::move(p)) {
+    const auto desc = processor->getPluginDescription();
+    fixedPins = desc.pluginFormatName == juce::VSTPluginFormat::getFormatName();
+    HMODULE image{};
+    if (GetModuleHandleExW(0, desc.fileOrIdentifier.toWideCharPointer(), &image))
+        module.reset(image, [](void* handle) { FreeLibrary(static_cast<HMODULE>(handle)); });
+}
 Vst::~Vst() {
     if (prepared) processor->releaseResources();
+    processor->setPlayHead(nullptr);
+    processor.reset();
+    // Older plug-ins (including Sonic Maximizer 4) can leave native callbacks
+    // queued even after the instance is gone. Give the message loop a grace
+    // period before releasing our extra DLL reference on the control thread.
+    if (module) juce::Timer::callAfterDelay(300, [image = std::move(module)] {});
+}
+juce::Optional<juce::AudioPlayHead::PositionInfo> Vst::getPosition() const {
+    // A live insert has no song tempo or loop points. Meters that follow
+    // transport need the start of the current block in their own sample rate.
+    PositionInfo info;
+    info.setTimeInSamples(position);
+    info.setTimeInSeconds(double(position) / sampleRate);
+    info.setIsPlaying(true);
+    return info;
 }
 bool Vst::prepare(Slot& slot, int rate, int channels, const File& snapshot) {
     if (processor->getBusCount(true) < 1 || processor->getBusCount(false) < 1) return false;
     processor->releaseResources();
-    if (snapshot.existsAsFile() && snapshot.getSize() <= 64 * 1024 * 1024) {
+    if (snapshot.exists()) {
         juce::MemoryBlock bytes;
-        if (snapshot.loadFileAsData(bytes) && bytes.getSize())
-            processor->setStateInformation(bytes.getData(), int(bytes.getSize()));
+        if (!snapshot.existsAsFile() || snapshot.getSize() > 64 * 1024 * 1024 ||
+            !snapshot.loadFileAsData(bytes) || !bytes.getSize()) {
+            slot.error = "插件状态文件无效或无法读取";
+            return false;
+        }
+        processor->setStateInformation(bytes.getData(), int(bytes.getSize()));
     }
-    auto layout = processor->getBusesLayout();
-    auto set = [](int n) { return n == 1 ? juce::AudioChannelSet::mono() : juce::AudioChannelSet::stereo(); };
-    for (auto& bus : layout.inputBuses) bus = juce::AudioChannelSet::disabled();
-    for (auto& bus : layout.outputBuses) bus = juce::AudioChannelSet::disabled();
-    layout.inputBuses.getReference(0) = set(channels);
-    layout.outputBuses.getReference(0) = set(channels);
-    for (const auto& bus : slot.buses) {
-        if (bus.index < 1 || bus.index >= layout.inputBuses.size()) return false;
-        layout.inputBuses.getReference(bus.index) = set(bus.channels);
-    }
-    if (!processor->setBusesLayout(layout)) return false;
+    if (!configureLayout(*processor, channels, slot.buses, fixedPins)) return false;
     mainChannels = channels;
     for (const auto& bus : slot.buses) {
         if (processor->getChannelCountOfBus(true, bus.index) != bus.channels) return false;
         auxOffsets.push_back(processor->getChannelIndexInProcessBlockBuffer(true, bus.index, 0));
     }
+    sampleRate = rate;
+    processor->setPlayHead(this);
     processor->setRateAndBufferSizeDetails(rate, maxBlock);
     processor->prepareToPlay(rate, maxBlock);
     prepared = true;
@@ -154,6 +298,7 @@ void Vst::process(Block& audio, int n, std::span<Auxiliary> aux) noexcept {
         }
         midi.clear();
         processor->processBlock(view, midi);
+        position += n;
         for (int c = 0; c < mainChannels; ++c) std::copy_n(data[c], n, audio[c].data());
     } catch (...) {
         fault.store(true);
@@ -224,36 +369,75 @@ Plugins::~Plugins() {
     if (worker.joinable()) worker.join();
     closeAll();
 }
-Value Plugins::probe(const File& module) {
-    juce::VST3PluginFormat fmt;
+Value Plugins::probe(const File& module, const File& progressFile) {
+    // A short status line cannot be mistaken for a successful JSON catalog.
+    // The child atomically replaces it with the final array on success.
+    auto nextReport = std::chrono::steady_clock::time_point{};
+    auto step = [&](const Text& message) {
+        const auto now = std::chrono::steady_clock::now();
+        if (progressFile == File{} || now < nextReport) return;
+        nextReport = now + std::chrono::milliseconds(400);
+        if (!progressFile.replaceWithText("#" + message.substring(0, 120)))
+            throw std::runtime_error("Cannot write scan progress");
+    };
+    auto fmt = formatFor(module);
+    if (!fmt) return {};
     juce::OwnedArray<juce::PluginDescription> found;
-    fmt.findAllTypesForFile(found, module.getFullPathName());
+    std::unique_ptr<Vst2Scanner> vst2;
+    if (fmt->getName() == juce::VSTPluginFormat::getFormatName()) {
+        vst2 = std::make_unique<Vst2Scanner>(*fmt, step);
+        vst2->findAllTypesForFile(found, module.getFullPathName());
+    } else {
+        fmt->findAllTypesForFile(found, module.getFullPathName());
+    }
     Value result = array();
-    for (const auto* desc : found) {
-        if (desc->isInstrument || desc->numInputChannels < 1 || desc->numOutputChannels < 1) continue;
-        Text why;
-        auto plugin = fmt.createInstanceFromDescription(*desc, clockRate, maxBlock, why);
-        if (!plugin || !plugin->getBusCount(true) || !plugin->getBusCount(false)) continue;
+    std::unique_ptr<juce::AudioPluginInstance> keepAlive;
+    int index = 0;
+    for (auto* desc : found) {
+        if (!vst2 && found.size() > 1) step(Text(++index) + "/" + Text(found.size()) + "  " + desc->name);
+        if (desc->isInstrument || desc->category == "Synth" || desc->category == "Tone generation" ||
+            desc->category == "Shell")
+            continue;
+        LayoutInfo layout;
+        if (vst2) {
+            const auto it = vst2->layouts.find(desc->hasSharedContainer ? desc->uniqueId : 0);
+            if (it == vst2->layouts.end()) continue;
+            layout = it->second;
+        } else {
+            // Some effects (e.g. BBE Sonic Maximizer) start with disabled
+            // buses. A 0/0 description alone cannot identify a generator.
+            Text why;
+            auto plugin = fmt->createInstanceFromDescription(*desc, clockRate, maxBlock, why);
+            if (!plugin) continue;
+            desc->numInputChannels = plugin->getTotalNumInputChannels();
+            desc->numOutputChannels = plugin->getTotalNumOutputChannels();
+            plugin->releaseResources();
+            layout = inspectLayouts(*plugin, false);
+            // Keep the module loaded between classes of a large shell.
+            if (found.size() > 1 && !keepAlive) keepAlive = std::move(plugin);
+        }
+        if (!layout.channels.size()) continue;
+        const bool useProductName = vst2 && !desc->hasSharedContainer && desc->descriptiveName.isNotEmpty();
         auto info = object({{"type", typeOf(*desc)},
-                            {"name", desc->name},
+                            {"name", useProductName ? desc->descriptiveName : desc->name},
                             {"vendor", desc->manufacturerName},
                             {"category", desc->category},
-                            {"buses", busesOf(*plugin)}});
+                            {"format", formatLabel(*desc)},
+                            {"layouts", layout.channels},
+                            {"buses", layout.buses}});
         result.append(object({{"effect", info}, {"xml", desc->createXml()->toString()}}));
     }
     return result;
 }
 
-bool Plugins::allowed(const File& file) const {
-    return file.hasFileExtension("vst3") &&
+bool Plugins::allowed(const juce::PluginDescription& desc) const {
+    if (!File::isAbsolutePath(desc.fileOrIdentifier)) return false;
+    const File file(desc.fileOrIdentifier);
+    const bool matches =
+        (file.hasFileExtension("vst3") && desc.pluginFormatName == juce::VST3PluginFormat::getFormatName()) ||
+        (file.hasFileExtension("dll") && desc.pluginFormatName == juce::VSTPluginFormat::getFormatName());
+    return matches &&
            std::any_of(folders.begin(), folders.end(), [&](const File& dir) { return file.isAChildOf(dir); });
-}
-std::vector<File> Plugins::findModules(const std::vector<File>& roots, std::stop_token stop) {
-    std::vector<File> modules;
-    for (const auto& dir : roots) discover(dir, modules, stop);
-    std::sort(modules.begin(), modules.end());
-    modules.erase(std::unique(modules.begin(), modules.end()), modules.end());
-    return modules;
 }
 void Plugins::changeFolders(const File& add, int remove) {
     if (worker.joinable()) return error(send, Text::fromUTF8("请等待插件扫描结束"));
@@ -273,6 +457,7 @@ void Plugins::changeFolders(const File& add, int remove) {
         return error(send, Text::fromUTF8("无法保存扫描目录"));
     invalidFolders = false;
     folders = std::move(next);
+    skipped = array();
     if (!safe) load(juce::JSON::parse(root.getChildFile("catalog.json")));
     catalog();
 }
@@ -280,16 +465,22 @@ void Plugins::load(const Value& data) {
     entries.clear();
     descriptions.clear();
     cache = data;
+    invalidCatalog = !cache.isArray() && root.getChildFile("catalog.json").exists();
     if (const auto* list = cache.getArray())
         for (const auto& item : *list) {
-            if (auto xml = juce::parseXML(item["xml"].toString())) {
-                juce::PluginDescription desc;
-                if (!desc.loadFromXml(*xml) || !allowed(File(desc.fileOrIdentifier))) continue;
-                const auto key = typeOf(desc).toStdString();
-                if (descriptions.contains(key)) continue;
-                descriptions.emplace(key, desc);
-                entries.add(item["effect"]);
+            auto xml = juce::parseXML(item["xml"].toString());
+            juce::PluginDescription desc;
+            auto effect = item["effect"];
+            if (!xml || !desc.loadFromXml(*xml) || !validEffect(effect) ||
+                effect["type"].toString() != typeOf(desc)) {
+                invalidCatalog = true;
+                continue;
             }
+            if (!allowed(desc)) continue;
+            const auto key = str(effect["type"]);
+            if (!descriptions.emplace(key, desc).second) continue;
+            put(effect, "format", formatLabel(desc));
+            entries.add(effect);
         }
 }
 void Plugins::catalog() {
@@ -297,11 +488,16 @@ void Plugins::catalog() {
         error(send, Text::fromUTF8("扫描目录配置损坏，请在全局设置中重新选择"));
         invalidFolders = false;
     }
+    if (invalidCatalog) {
+        error(send, Text::fromUTF8("插件列表损坏，请在全局设置中重新扫描"));
+        invalidCatalog = false;
+    }
     send(object({{"type", "catalog"},
                  {"list", Value(entries)},
                  {"folders", folderNames(folders)},
                  {"scanning", progress},
-                 {"failures", failures},
+                 {"failures", skipped.size()},
+                 {"skipped", skipped},
                  {"safe", safe}}));
 }
 
@@ -314,23 +510,34 @@ void Plugins::scan() {
     progress = Text::fromUTF8("查找插件…");
     catalog();
     worker = std::jthread([this](std::stop_token stop) {
-        const auto modules = findModules(folders, stop);
-        int skipped = 0;
+        std::vector<File> incompatible;
+        const auto modules = findModules(folders, stop, &incompatible);
+        auto issues = array();
+        const auto skip = [&](const File& file, const char* reason) {
+            issues.append(object({{"path", file.getFullPathName()}, {"reason", Text::fromUTF8(reason)}}));
+        };
+        for (const auto& file : incompatible) skip(file, "仅支持 Windows x64 插件");
         Value list = array();
+        int index = 0;
         for (const auto& file : modules) {
             if (stop.stop_requested()) return;
-            {
+            const Text label = Text(++index) + "/" + Text(int(modules.size())) + "  " + file.getFileName();
+            const auto report = [&](const Text& detail) {
                 std::scoped_lock lock(mutex);
-                put(result = object(), "current", file.getFileNameWithoutExtension());
-            }
-            const Value data = scanChild(file, stop);
+                put(result = object(), "current",
+                    detail.isEmpty() ? label : label + Text::fromUTF8("  ·  ") + detail);
+            };
+            report({});
+            const char* failure;
+            const Value data = scanChild(file, stop, report, failure);
             if (auto* items = data.getArray()) {
                 for (const auto& item : *items) list.append(item);
+                if (items->isEmpty()) skip(file, "未找到可用的单声道或立体声效果器");
             } else
-                ++skipped;
+                skip(file, failure);
         }
         std::scoped_lock lock(mutex);
-        result = object({{"list", list}, {"skipped", skipped}});
+        result = object({{"list", list}, {"skipped", issues}});
     });
 }
 
@@ -366,17 +573,18 @@ std::unique_ptr<Effect> Plugins::create(Slot& slot, int rate, int channels, cons
     if (it == descriptions.end() || !File(it->second.fileOrIdentifier).exists()) return {};
     try {
         Text why;
-        auto p = format.createInstanceFromDescription(it->second, rate, maxBlock, why);
+        auto format = formatFor(File(it->second.fileOrIdentifier));
+        auto p = format ? format->createInstanceFromDescription(it->second, rate, maxBlock, why) : nullptr;
         if (!p) {
             slot.error = "缺失插件或加载失败";
             return {};
         }
         auto fx = std::make_unique<Vst>(std::move(p));
+        slot.error.clear();
         if (!fx->prepare(slot, rate, channels, stateFile(scene, slot))) {
-            slot.error = "插件不接受当前声道或侧链布局";
+            if (slot.error.empty()) slot.error = "插件不接受当前声道或侧链布局";
             return {};
         }
-        slot.error.clear();
         return fx;
     } catch (...) {
         slot.error = "插件初始化失败";
@@ -434,14 +642,14 @@ void Plugins::poll(Plan* plan, const Id& scene) {
     if (item["list"].isArray()) {
         if (worker.joinable()) worker.join();
         progress = Text();
-        failures = int(item["skipped"]);
+        skipped = item["skipped"];
         load(item["list"]);
         if (!root.getChildFile("catalog.json").replaceWithText(json(cache)))
             error(send, Text::fromUTF8("插件列表无法写入用户目录"));
         catalog();
     } else if (!item["current"].isVoid()) {
         progress = item["current"].toString();
-        catalog();
+        send(object({{"type", "pluginProgress"}, {"scanning", progress}}));
     }
 }
 } // namespace kotoa

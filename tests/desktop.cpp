@@ -304,6 +304,7 @@ void runSettings() {
     CHECK(child.createDirectory().wasOk());
     CHECK(vst.getChildFile("effect.vst3").create().wasOk());
     CHECK(child.getChildFile("bundle.vst3").createDirectory().wasOk());
+    CHECK(child.getChildFile("bundle.vst3/inner.vst3").create().wasOk());
     CHECK(child.getChildFile("ignored.dll").create().wasOk());
     CHECK(Plugins::findModules({vst, child, vst}).size() == 2);
     Value catalog, error;
@@ -311,25 +312,32 @@ void runSettings() {
         if (m["type"] == "catalog") catalog = m;
         if (m["type"] == "error") error = m;
     };
+    int defaults = 0;
     {
         Plugins plugins(root, collect);
         plugins.catalog();
-        CHECK(catalog["folders"].size() == 2);
+        defaults = catalog["folders"].size();
+        CHECK(defaults >= 5);
         CHECK(catalog["folders"][0].toString().endsWithIgnoreCase("\\VST3"));
         CHECK(catalog["folders"][1].toString().endsWithIgnoreCase("\\Programs\\Common\\VST3"));
+        CHECK(catalog["folders"][2].toString().endsWithIgnoreCase("\\Steinberg\\VSTPlugins"));
+        CHECK(catalog["folders"][3].toString().endsWithIgnoreCase("\\VSTPlugins"));
+        CHECK(catalog["folders"][4].toString().endsWithIgnoreCase("\\VST2"));
         plugins.changeFolders(vst);
-        CHECK(catalog["folders"].size() == 3);
+        CHECK(catalog["folders"].size() == defaults + 1);
         plugins.changeFolders(vst);
-        CHECK(!error.isVoid() && catalog["folders"].size() == 3);
+        CHECK(!error.isVoid() && catalog["folders"].size() == defaults + 1);
         plugins.changeFolders({}, 0);
-        CHECK(catalog["folders"].size() == 2 && catalog["folders"][1].toString() == vst.getFullPathName());
+        CHECK(catalog["folders"].size() == defaults &&
+              catalog["folders"][defaults - 1].toString() == vst.getFullPathName());
     }
     {
         Plugins plugins(root, collect);
         plugins.catalog();
-        CHECK(catalog["folders"][1].toString() == vst.getFullPathName());
+        CHECK(catalog["folders"][defaults - 1].toString() == vst.getFullPathName());
         plugins.changeFolders({});
-        CHECK(catalog["folders"][1].toString() != vst.getFullPathName());
+        CHECK(catalog["folders"].size() == defaults &&
+              catalog["folders"][defaults - 1].toString() != vst.getFullPathName());
     }
     CHECK(root.getChildFile("States").createDirectory().wasOk());
     CHECK(root.getChildFile("States/sample.bin").replaceWithText("parameters"));

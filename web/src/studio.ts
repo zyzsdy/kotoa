@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { dispatch, listen, mini, native, send, type HostMessage } from './bridge'
+import { dispatch, listen, mini, native, send, type HostMessage, type SkippedModule } from './bridge'
 import { exportStorage, storageError } from './preferences'
 import { hostText, tr } from './i18n'
 import { arrange, freePlace, snap } from './geometry'
@@ -74,6 +74,7 @@ type State = {
   catalog: Effect[]
   scanning: string
   failures: number
+  skipped: SkippedModule[]
   faults: Faults
   latency: Record<string, number>
   samples: Record<string, number>
@@ -117,6 +118,7 @@ let state: State = {
   catalog: [],
   scanning: '',
   failures: 0,
+  skipped: [],
   faults: {},
   latency: {},
   samples: {},
@@ -560,12 +562,16 @@ function receive(msg: HostMessage) {
         apply(scene)
       }
       return
+    case 'pluginProgress':
+      patch({ scanning: msg.scanning })
+      return
     case 'catalog':
       patch({
         folders: msg.folders ?? state.folders,
         catalog: msg.list,
         scanning: msg.scanning,
         failures: msg.failures,
+        skipped: msg.skipped ?? [],
         safe: !!msg.safe,
       })
       return

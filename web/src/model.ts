@@ -14,11 +14,14 @@ export type Channels = 1 | 2
 export type Tap = 'raw' | 'pre' | 'post' | `after:${string}`
 export type Point = { x: number; y: number }
 export type Aux = { index: number; name: string; channels: Channels }
+export type PluginFormat = 'VST2' | 'VST3'
 export type Effect = {
   type: string
   name: string
   vendor: string
   category: string
+  format?: PluginFormat
+  layouts?: Channels[]
   buses: Aux[]
 }
 export type Slot = Effect & { id: string; bypass: boolean }
@@ -144,6 +147,9 @@ export const outgoing = (scene: Scene, id: string) => scene.wires.filter((w) => 
 export const incoming = (scene: Scene, id: string) => scene.wires.filter((w) => w.to === id)
 export const refs = (scene: Scene, n: Track) => scene.nodes.filter((t) => t.device && t.device === n.device)
 export const isNative = (p: Effect) => p.type.startsWith('vst:')
+// Older scenes and catalogs only contained VST3 and had no format field.
+export const formatOf = (p: Effect) => (isNative(p) ? (p.format ?? 'VST3') : tr('内置'))
+export const supportsChannels = (p: Effect, channels: Channels) => p.layouts?.includes(channels) ?? true
 export function nameOf(item: Track | Scene | Effect) {
   const translate = 'type' in item ? !isNative(item) : item.preset
   return translate ? tr(item.name) : item.name
@@ -328,6 +334,12 @@ export function checkScene(scene: Scene) {
         !p.type?.trim() ||
         !p.name?.trim() ||
         typeof p.bypass !== 'boolean' ||
+        (p.format !== undefined && p.format !== 'VST2' && p.format !== 'VST3') ||
+        (p.layouts !== undefined &&
+          (!Array.isArray(p.layouts) ||
+            !p.layouts.length ||
+            p.layouts.length > 2 ||
+            p.layouts.some((width) => width !== 1 && width !== 2))) ||
         !Array.isArray(p.buses) ||
         p.buses.length > 16 ||
         new Set(p.buses.map((b) => b.index)).size !== p.buses.length ||

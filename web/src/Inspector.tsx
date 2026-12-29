@@ -282,7 +282,7 @@ function RackPanel({ node: n }: { node: Track }) {
         onClick={(e) => menu({ kind: 'plugins', node: n.id }, e.currentTarget)}
       >
         <Plus size={14} />
-        {tr('插入 VST3 插件')}
+        {tr('插入插件')}
       </button>
     </section>
   )

@@ -15,6 +15,18 @@ const node = (page: Page, id: string) => page.locator('[data-node="' + id + '"]'
 const reply = (page: Page, m: HostMessage) => page.evaluate((msg) => window.replies(msg), m)
 const phones: Device = { id: 'render:hd', kind: 'destination', name: '测试耳机', state: 'guarded' }
 const virtual: Device = { id: 'mic:1', kind: 'destination', name: 'VB-CABLE · CABLE Output', state: 'online' }
+const maximizer = { name: 'Sonic Maximizer', vendor: 'BBE Sound', category: 'Effect', buses: [] }
+const vstCatalog: HostMessage = {
+  type: 'catalog',
+  list: [
+    { ...maximizer, type: 'vst:two', format: 'VST2' },
+    { ...maximizer, type: 'vst:three', format: 'VST3', category: 'Fx|EQ' },
+  ],
+  folders: ['C:\\VST3', 'C:\\Program Files\\Steinberg\\VSTPlugins', 'D:\\音乐\\VST2'],
+  scanning: '',
+  failures: 1,
+  skipped: [{ path: 'D:\\音乐\\VST2\\旧版.dll', reason: '仅支持 Windows x64 插件' }],
+}
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
@@ -178,6 +190,99 @@ test('disconnect retains binding, replug requires explicit resume and safety eve
   await p.getByText('直播控台', { exact: true }).click()
   await expect(p.locator('.dest-monitor').last()).toContainText('总静音中')
 })
+test('prefer VST3 on insert, allow VST2 replacement and keep its type across restart', async ({
+  page: p,
+}) => {
+  await reply(p, vstCatalog)
+  const mixer = node(p, 'music')
+  await mixer.locator('.add-effect').click()
+  const menu = p.locator('.popover.plugins')
+  const matches = menu.locator('.effect-choice').filter({ hasText: maximizer.name })
+  await expect(menu.getByText('优先 VST3')).toHaveAttribute('aria-pressed', 'true')
+  await expect(matches).toHaveCount(1)
+  await expect(matches).toContainText('VST3')
+  await matches.click()
+  const slot = mixer.locator('[data-slot]').filter({ hasText: maximizer.name })
+  await expect(slot.locator('.slot-tag')).toHaveText('VST3')
+  const id = await slot.getAttribute('data-slot')
+  await slot.locator('.slot-tag').click()
+  await p.getByText('替换插件', { exact: true }).click()
+  await menu.getByRole('button', { name: 'VST2', exact: true }).click()
+  await menu.locator('input').fill('BBE Sonic')
+  await expect(matches).toHaveCount(1)
+  await expect(matches).toContainText('VST2')
+  await matches.click()
+  await expect(slot.locator('.slot-tag')).toHaveText('VST2')
+  await expect(slot).toHaveAttribute('data-slot', id!)
+  await p.reload()
+  await reply(p, vstCatalog)
+  await expect(slot.locator('.slot-tag')).toHaveText('VST2')
+  const saved = await p.evaluate(() => window.calls.find((call) => call.type === 'sync')!.scene)
+  expect(saved.nodes.find((n) => n.id === 'music')!.slots.at(-1)).toMatchObject({ id, type: 'vst:two' })
+  await slot.locator('.slot-label').click()
+  expect(await p.evaluate(() => window.calls.at(-1))).toEqual({ type: 'editor', id })
+})
+test('VST shell scan reports progress and selects the matching WLM meter', async ({ page: p }) => {
+  await reply(p, vstCatalog)
+  const mixer = node(p, 'music')
+  await mixer.locator('.add-effect').click()
+  const menu = p.locator('.popover.plugins')
+  await menu.locator('button.full').click()
+  expect(await p.evaluate(() => window.calls.at(-1))).toEqual({ type: 'scan' })
+  const scanning = '6/7  WaveShell9-VST3.vst3  ·  28/29  WLM Meter Mono'
+  await reply(p, { type: 'pluginProgress', scanning })
+  await expect(menu).toContainText(scanning)
+  await expect(menu.locator('button.full')).toBeDisabled()
+  const stereo = { ...maximizer, name: 'WLM Meter Stereo', vendor: 'Waves' }
+  await reply(p, {
+    ...vstCatalog,
+    list: [
+      { ...stereo, type: 'vst:wlm2', format: 'VST2', layouts: [2] },
+      { ...stereo, type: 'vst:wlm3', format: 'VST3', layouts: [2] },
+      { ...stereo, type: 'vst:mono', format: 'VST3', name: 'WLM Meter Mono', layouts: [1] },
+    ],
+  })
+  await menu.locator('input').fill('Waves WLM Meters')
+  await expect(menu.locator('.effect-choice')).toHaveCount(2)
+  await expect(menu.getByRole('button', { name: /WLM Meter Mono/ })).toBeDisabled()
+  const match = menu.getByRole('button', { name: /WLM Meter Stereo/ })
+  await expect(match).toContainText('VST3')
+  await match.click()
+  const scene = await p.evaluate(() => window.calls.filter((c) => c.type === 'sync').at(-1)!.scene)
+  expect(scene.nodes.find((n) => n.id === 'music')!.slots.at(-1)?.type).toBe('vst:wlm3')
+})
+
+test('VST picker and skipped modules fit both themes and all locales at minimum size', async ({
+  page: p,
+}) => {
+  await p.setViewportSize({ width: 1016, height: 672 })
+  await reply(p, vstCatalog)
+  for (const theme of ['dark', 'light'] as const) {
+    await p.emulateMedia({ colorScheme: theme })
+    for (const lang of ['zh', 'en', 'ja']) {
+      await p.locator('.global-trigger').click()
+      await p.locator('.preferences select').selectOption(lang)
+      await p.locator('.preferences nav button').nth(1).click()
+      await expect(p.locator('.scan-info')).toContainText(/VST3.*1.*VST2.*1/)
+      await p.locator('.scan-skipped summary').click()
+      await expect(p.locator('.scan-skipped code')).toContainText('旧版.dll')
+      await expect(p.locator('.scan-skipped span')).toContainText('Windows x64')
+      await expect(p.locator('.scan-info .primary')).toBeInViewport()
+      const fits = (selector: string) =>
+        p.locator(selector).evaluateAll((els) => els.every((el) => el.scrollWidth <= el.clientWidth + 1))
+      expect(await fits('.pref-body,.path-list,.scan-info,.scan-skipped')).toBe(true)
+      await p.locator('.close-settings').click()
+      await node(p, 'music').locator('.add-effect').click()
+      await expect(p.locator('.popover.plugins')).toBeInViewport({ ratio: 1 })
+      await expect(p.locator('.popover.plugins .seg button')).toHaveCount(3)
+      expect(await fits('.plugins,.plugins .seg button,.plugins .full')).toBe(true)
+      await p.locator('.popover.plugins input').fill('VST2 sonic')
+      await expect(p.locator('.effect-choice')).toHaveCount(1)
+      await expect(p.locator('.effect-choice')).toContainText('Sonic Maximizer')
+      await p.keyboard.press('Escape')
+    }
+  }
+})
 test('aux menu binds to chosen bus and destination has no signal generator', async ({ page: p }) => {
   await reply(p, {
     type: 'catalog',
@@ -318,7 +423,7 @@ test('scan roots, profile confirmation and release checks are host-mediated', as
   await expect(p.locator('.dialog')).toContainText('D:\\配置')
   await p.getByText('取消', { exact: true }).click()
   expect(await last()).toEqual({ type: 'pickProfile' })
-  await p.getByText('VST3 插件', { exact: true }).click()
+  await p.getByText('VST 插件', { exact: true }).click()
   await expect(p.locator('.path-row')).toHaveCount(2)
   await p.getByText('添加目录…').click()
   expect(await last()).toEqual({ type: 'addFolder' })

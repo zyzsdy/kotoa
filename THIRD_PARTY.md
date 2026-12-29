@@ -1,6 +1,6 @@
 # Kotoa 0.3.0 · 组件与许可
 
-Kotoa 本项目代码选择 [GNU Affero General Public License v3.0](LICENSE)（`AGPL-3.0-only`）。桌面包的 `licenses` 文件夹保留了运行时组件的上游声明。源码包中的版本、下载方式和校验值见 `CMakeLists.txt`、`obs/Plugin.cmake`、`scripts/Dependencies.ps1`、`scripts/Package.ps1` 及 `web/package-lock.json`。
+Kotoa 本项目代码选择 [GNU Affero General Public License v3.0](LICENSE)（`AGPL-3.0-only`）。桌面包的 `licenses` 文件夹保留了运行时组件的上游声明。源码包中的版本、下载方式和校验值见 `CMakeLists.txt`、`native/PluginHost.cmake`、`obs/Plugin.cmake`、`scripts/Dependencies.ps1`、`scripts/Package.ps1` 及 `web/package-lock.json`。
 
 ## 外部音频软件
 
@@ -13,11 +13,14 @@ Kotoa 本项目代码选择 [GNU Affero General Public License v3.0](LICENSE)（
 
 | 组件 | 项目中的用途 | 上游声明 |
 | --- | --- | --- |
-| [JUCE 9.0.7](https://github.com/juce-framework/JUCE/releases/tag/9.0.7) | VST3 宿主和插件编辑器 | 本项目采用 AGPLv3 选项。见 `licenses/JUCE/LICENSE.md`，框架所含依赖见同目录 `JUCE.spdx.json` |
+| [JUCE 9.0.7](https://github.com/juce-framework/JUCE/releases/tag/9.0.7) | VST2 / VST3 宿主和插件编辑器 | 本项目采用 AGPLv3 选项。见 `licenses/JUCE/LICENSE.md`，框架所含依赖见同目录 `JUCE.spdx.json` |
+| [FST 0.177.0](https://git.iem.at/zmoelnig/FST/-/tree/v0.177.0) | 为 JUCE 提供 VST2 兼容接口头文件 | GPL-3.0-or-later，见 `licenses/FST/LICENSE` 和 `licenses/FST/README.md` |
 | [Steinberg VST3 SDK](https://github.com/steinbergmedia/vst3sdk) | 使用 JUCE 随附的 SDK | `licenses/VST3/LICENSE.txt`，MIT |
 | [Microsoft.Web.WebView2](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.4443.33) | WebView2 接口与静态加载器 | `licenses/WebView2/LICENSE.txt` 和 `NOTICE.txt` |
 | [React、React DOM 和 Scheduler](https://github.com/facebook/react) | 画布和控台组件 | 各自目录中的 `LICENSE`，MIT |
 | [Lucide React](https://lucide.dev/) | 界面图标 | `licenses/lucide-react/LICENSE`，含 ISC 与 MIT 声明 |
 | [Plus Jakarta Sans](https://github.com/tokotype/PlusJakartaSans) 和 [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) | 本地界面字体，使用 Fontsource Variable 包 | `licenses/@fontsource-variable` 下各自的 SIL Open Font License 1.1 |
+
+构建脚本 `native/PluginHost.cmake` 在构建目录生成适配后的 FST 头文件，补齐 JUCE 使用的结构布局和操作码。脚本还生成两份调整后的 JUCE 头文件，让 VST2 的构造和回调使用同一个外壳子插件 ID，旧版处理接口在音频块长度变化时复用预分配缓冲区。VST3 扫描先读取分类，在初始化组件前排除乐器。构建不需要 Steinberg VST2 SDK。
 
 Microsoft Edge WebView2 Runtime 由系统环境提供。构建工具与 WDK 通过各自安装渠道取得。用户安装的第三方插件、预设和音频内容不包含在 Kotoa 包内。文档中的产品名称用于说明测试与互通场景。当前文件用于开发和本地验证，公开分发前还需核对完整对应源码、第三方组件声明及驱动签名。

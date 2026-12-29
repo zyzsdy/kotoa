@@ -106,10 +106,15 @@ function General() {
 function Plugins() {
   const s = useStudio()
   const disabled = !native || !!s.scanning
+  const vst2 = s.catalog.filter((e) => e.format === 'VST2').length
   return (
     <>
-      <h3>{tr('VST3 扫描目录')}</h3>
-      <p>{tr('递归搜索这些目录中的 64 位 VST3 效果器。添加目录后请重新扫描。')}</p>
+      <h3>{tr('VST2 / VST3 扫描目录')}</h3>
+      <p>
+        {tr(
+          '递归查找 64 位效果器（.dll 和 .vst3）。请只添加可信目录，修改后重新扫描。同厂商同名插件优先使用 VST3。',
+        )}
+      </p>
       <div className="path-list">
         {s.folders.map((path, index) => (
           <div className="path-row" key={path}>
@@ -144,7 +149,7 @@ function Plugins() {
             ? tr('安全模式已停用第三方插件扫描')
             : s.scanning
               ? hostText(s.scanning)
-              : tr('已收录 {0} 个插件，跳过 {1} 个', s.catalog.length, s.failures)}
+              : tr('VST3 {0} 个 · VST2 {1} 个 · 跳过 {2} 个', s.catalog.length - vst2, vst2, s.failures)}
         </small>
         <button
           disabled={disabled || s.safe || !s.folders.length}
@@ -155,6 +160,19 @@ function Plugins() {
           {s.scanning ? tr('扫描中…') : tr('重新扫描')}
         </button>
       </div>
+      {!s.scanning && !!s.skipped.length && (
+        <details className="scan-skipped">
+          <summary>{tr('查看跳过的插件及原因')}</summary>
+          <ul>
+            {s.skipped.map(({ path, reason }) => (
+              <li key={path}>
+                <code>{path}</code>
+                <span>{hostText(reason)}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </>
   )
 }
@@ -211,7 +229,7 @@ function About() {
                   kind: 'confirm',
                   title: tr('开源致谢'),
                   body: tr(
-                    '感谢 JUCE、React、Vite、TypeScript、Lucide、Plus Jakarta Sans、JetBrains Mono、OBS Studio 和 VST3 SDK 等开源项目。',
+                    '感谢 JUCE、FST、React、Vite、TypeScript、Lucide、Plus Jakarta Sans、JetBrains Mono、OBS Studio 和 VST3 SDK 等开源项目。',
                   ),
                   button: tr('查看完整声明'),
                   run: () => send('openResource', { id: 'credits' }),
@@ -250,7 +268,7 @@ export function GlobalSettings() {
         ref={box}
         onKeyDown={(e) => {
           if (e.key !== 'Tab') return
-          const all = box.current!.querySelectorAll<HTMLElement>('button:not(:disabled),select')
+          const all = box.current!.querySelectorAll<HTMLElement>('button:not(:disabled),select,summary')
           const first = all[0],
             last = all[all.length - 1]
           if (e.shiftKey && e.target === first) {
@@ -268,7 +286,7 @@ export function GlobalSettings() {
           {(
             [
               ['general', AppWindow, tr('常规')],
-              ['plugins', Plug, tr('VST3 插件')],
+              ['plugins', Plug, tr('VST 插件')],
               ['about', Info, tr('关于与更新')],
             ] as const
           ).map(([key, Icon, label]) => (

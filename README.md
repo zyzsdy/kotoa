@@ -27,7 +27,7 @@
 
 - 可编辑主路、插件前后取点、推子前后分支和插件辅助输入。引擎同时检查主路与侧链的环路。
 - 可在 44.1 / 48 kHz、单声道和立体声之间路由。引擎在汇合点对齐重采样与插件报告的延迟，用 10 ms 淡变处理常规切换。
-- 内置噪声门、高通 EQ、侧链压缩、立体声扩展和限幅。可扫描本机 x64 VST3 效果器，打开独立原生编辑器并按场景保存插件状态。
+- 内置噪声门、高通 EQ、侧链压缩、立体声扩展和限幅。可扫描本机 x64 VST2 和 VST3 效果器，打开独立原生编辑器并按场景保存插件状态。同厂商同名的可用版本优先显示 VST3。
 - 直播控台自动锁定拓扑，置顶悬浮条提供推子微调、通道静音和紧急总静音。按住 Ctrl 拖动推子、滚动滚轮或按方向键，每步微调 0.05 dB。
 - 在场景菜单中可另存副本或删除场景。删除最后一个场景时会新建空白场景。
 
@@ -35,19 +35,19 @@
 | --- | --- | --- |
 | 查看会议链路，检查回传风险 | 面向开播时的通道与输出监视 | 独立置顶小窗 |
 
-**当前验证范围**　已验证 UGREEN / Realtek 的 WASAPI 收发时钟、真实进程回环和 OBS 32.0.1 的 libobs 插件接收。VB-CABLE 完成原包和识别逻辑检查，Banana 使用模拟 Remote DLL 做回调与连接测试。实际会议通话、Banana 实装、自研驱动加载与人声听感仍需现场验证。VST3 实时处理仍与宿主同进程。正式开播前请先做一段本地录制。
+**当前验证范围**　已验证 UGREEN / Realtek 的 WASAPI 收发时钟、真实进程回环和 OBS 32.0.1 的 libobs 插件接收。VB-CABLE 完成原包和识别逻辑检查，Banana 使用模拟 Remote DLL 做回调与连接测试。实际会议通话、Banana 实装、自研驱动加载与人声听感仍需现场验证。第三方插件实时处理仍与宿主同进程。正式开播前请先做一段本地录制。
 
 ## 全局设置
 
 拖动顶栏的 Kotoa 图标或空白区域移动窗口。把鼠标停在图标上可以查看操作名称。点击右上角的全局设置按钮可打开以下页面。
 
 - **常规**　选择浅色、深色或跟随系统，切换简体中文、English 和日本語。主题和语言默认跟随系统。也可在这里选择本机用户目录。
-- **VST3 插件**　管理多个扫描目录，重新扫描或恢复默认路径。
+- **VST 插件**　管理多个扫描目录，重新扫描或恢复默认路径，查看跳过的模块及原因。参阅[插件设置和排查](docs/quick-start.md#使用-vst2-和-vst3)。
 - **[关于与更新](docs/screenshots/about.png)**　查看版本、许可与开源致谢。点击「检查更新」时才访问 [GitHub 最新正式版](https://github.com/zyzsdy/kotoa/releases/latest)，从网页重定向读取版本标签。仅提示有无更新，由用户自行下载。
 
 ## 在 Windows 从源码构建
 
-本轮环境为 Visual Studio 2022、MSVC x64、Windows SDK、CMake 3.29、Ninja、PowerShell 7、Node.js 24、npm 11 和 Microsoft Edge。安装 VS 的「使用 C++ 的桌面开发」及 CMake 工具。构建脚本自动进入开发环境，按锁文件恢复 npm 包，使用 NuGet 获取 WebView2 SDK，按 SHA-256 校验 JUCE。第一次构建需要联网。
+本轮环境为 Visual Studio 2022、MSVC x64、Windows SDK、CMake 3.29、Ninja、PowerShell 7、Node.js 24、npm 11 和 Microsoft Edge。安装 VS 的「使用 C++ 的桌面开发」及 CMake 工具。构建脚本自动进入开发环境，按锁文件恢复 npm 包，使用 NuGet 获取 WebView2 SDK，按 SHA-256 校验 JUCE 和 FST。第一次构建需要联网。
 
 在项目根目录运行以下任一命令。
 
@@ -62,9 +62,10 @@
 & '.\scripts\Build.ps1' -Check -Package -Driver
 ```
 
-- `-SkipRestore` 复用已恢复的 `.deps` 和 `web\node_modules`。可在 `.deps` 缓存 `JUCE-9.0.7.zip`、`obs-studio-32.0.1.zip` 和打包所需的 `VBCABLE_Driver_Pack46.zip`。构建会核对 SHA-256。用 `-Jobs 4` 等选项限制并行编译数量。
+- `-SkipRestore` 复用已恢复的 `.deps` 和 `web\node_modules`。可在 `.deps` 缓存 `JUCE-9.0.7.zip`、`FST-v0.177.0.zip`、`obs-studio-32.0.1.zip` 和打包所需的 `VBCABLE_Driver_Pack46.zip`。构建会核对 SHA-256。用 `-Jobs 4` 等选项限制并行编译数量。
 - `-Check` 运行 Vitest、Edge 中的 Playwright、CTest 和隐藏的原生窗口测试。后者将截图和状态写至可执行文件旁的 `validation`，使用独立资料目录。有本地 OBS 时额外测试插件，非标准位置可在 CMake 中指定 `KOTOA_OBS_BIN`。配合 `-Package` 还会解压桌面 ZIP 复测。真实麦克风与进程回环探针需[单独运行](docs/07-audio-backends.md)。
-- `-SidechainPlugin '完整的本地 VST3 压缩器路径'` 可额外运行已安装的外部侧链压缩器测试。该测试按 Pro-C 2 的参数名选择外部输入，其他效果器可能需要专用配置。
+- `-SidechainPlugin '完整的本地 VST 压缩器路径'` 可额外运行已安装的外部侧链压缩器测试。该测试按 Pro-C 2 的参数名选择外部输入，其他效果器可能需要专用配置。
+- `ctest --test-dir 'build/desktop' -R '^vst2-host$' --output-on-failure` 使用本地构建的 VST2 和 VST3 测试插件验证扫描、外壳子插件、音频处理、播放位置及场景状态。用 `& '.\build\desktop\vst_tests.exe' '完整的插件路径' --effect 'WLM Meter Stereo'` 可在独立进程中离线检查已安装的指定效果器。
 - `-Package` 输出到 `out`。校验文件为 `SHA256SUMS.txt`。源码包包含项目代码、配置、设计和测试，依赖在构建时恢复。
 - `-Driver` 会下载 WDK NuGet 包并编译内核组件，不会安装、签名、改证书或改启动项。
 
@@ -92,7 +93,7 @@ ctest --test-dir 'build/engine' -C Release --output-on-failure
 | 目录 | 内容 |
 | --- | --- |
 | [engine](engine/) | 独立 C++20 音频图、状态化重采样、延迟补偿、内置处理和时钟缓冲 |
-| [native](native/) | Win32 与 WebView2，WASAPI、进程回环、Banana Remote API、VST3 宿主、音频线程 |
+| [native](native/) | Win32 与 WebView2，WASAPI、进程回环、Banana Remote API、VST2 / VST3 宿主、音频线程 |
 | [obs](obs/) | OBS 音频源插件、共享内存协议与安装说明 |
 | [web/src](web/src/) | React、TypeScript、SVG 画布，场景模型、状态同步和三种视图 |
 | [driver](driver/) | WDM PortCls WaveRT 虚拟声卡、INF 和私有传输协议 |

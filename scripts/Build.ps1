@@ -36,14 +36,14 @@ if ($Check) {
 }
 if ($SidechainPlugin) {
     $plugin = Get-Item -LiteralPath $SidechainPlugin
-    if ($plugin.Extension -ne '.vst3') { throw 'Specify a local VST3 compressor for -SidechainPlugin.' }
+    if ($plugin.Extension -notin '.vst3','.dll') { throw 'Specify a local x64 VST2 or VST3 compressor for -SidechainPlugin.' }
     $result = Join-Path $build 'sidechain.result.json'
     $test = Start-Process -FilePath (Join-Path $build 'vst_tests.exe') -WindowStyle Hidden -PassThru -ArgumentList @(
         ('"' + $plugin.FullName + '"'),'--sidechain') -RedirectStandardOutput $result
-    if (!$test.WaitForExit(45000)) { $test.Kill(); throw 'VST3 check timed out.' }
+    if (!$test.WaitForExit(45000)) { $test.Kill(); throw 'VST check timed out.' }
     $test.WaitForExit()
     Get-Content -LiteralPath $result -Encoding UTF8
-    if ($test.ExitCode) { throw "VST3 check failed with exit code $($test.ExitCode)" }
+    if ($test.ExitCode) { throw "VST check failed with exit code $($test.ExitCode)" }
 }
 if ($Driver) { & (Join-Path $PSScriptRoot 'Driver.ps1') -SkipRestore:$SkipRestore }
 if ($Package) {

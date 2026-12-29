@@ -21,10 +21,12 @@ import {
   X,
 } from 'lucide-react'
 import { native, send } from './bridge'
+import { effectChoices, type FormatFilter } from './effects'
 import { NodeIcon, openEffect, rename, Resume, tint } from './Controls'
 import { WireOptions } from './Inspector'
 import {
   nameOf,
+  formatOf,
   incoming,
   isNative,
   isVirtual,
@@ -33,8 +35,7 @@ import {
   backendNames,
   layoutText,
   nodeOf,
-  stock,
-  type Effect,
+  supportsChannels,
   type Track,
 } from './model'
 import { Connections } from './Connections'
@@ -314,29 +315,43 @@ function SearchEffects({ node, replace }: { node: string; replace?: string }) {
   const s = useStudio()
   const [query, setQuery] = useState('')
   const [onlySide, setOnlySide] = useState(false)
-  const match = (e: Effect) =>
-    (!onlySide || !!e.buses.length) &&
-    [nameOf(e), e.vendor, isNative(e) ? e.category : tr(e.category), isNative(e) ? 'VST3' : tr('内置')]
-      .join(' ')
-      .toLowerCase()
-      .includes(query.trim().toLowerCase())
-  const list = [...stock, ...s.catalog].filter(match)
+  const [filter, setFilter] = useState<FormatFilter>('auto')
+  const channels = nodeOf(s.scene, node).channels
+  const list = effectChoices(s.catalog, channels, filter, query, onlySide)
   return (
     <>
       <div className="flex">
         <h3>{replace ? tr('替换插件') : tr('添加效果器')}</h3>
         <span className="spacer" />
-        <button className={onlySide ? 'chip selected' : 'chip'} onClick={() => setOnlySide(!onlySide)}>
+        <button
+          className={onlySide ? 'chip selected' : 'chip'}
+          aria-pressed={onlySide}
+          onClick={() => setOnlySide(!onlySide)}
+        >
           <ListFilter size={13} />
           {tr('仅侧链')}
         </button>
       </div>
+      {!!s.catalog.length && (
+        <div className="seg fluid" role="group" aria-label={tr('插件格式')}>
+          {(['auto', 'VST3', 'VST2'] as const).map((mode) => (
+            <button
+              key={mode}
+              className={filter === mode ? 'active' : ''}
+              aria-pressed={filter === mode}
+              onClick={() => setFilter(mode)}
+            >
+              {mode === 'auto' ? tr('优先 VST3') : mode}
+            </button>
+          ))}
+        </div>
+      )}
       <label className="search">
         <Search size={15} />
         <input
           autoFocus
           value={query}
-          placeholder={tr('名称、厂商或分类')}
+          placeholder={tr('名称、厂商、分类或格式')}
           onChange={(e) => setQuery(e.target.value)}
         />
       </label>
@@ -345,18 +360,22 @@ function SearchEffects({ node, replace }: { node: string; replace?: string }) {
           <button
             key={e.type}
             className="menu-row effect-choice"
-            disabled={locked(s)}
+            disabled={locked(s) || !supportsChannels(e, channels)}
             onClick={() => addEffect(node, e, replace)}
           >
             <AudioLines />
             <span>
               <b>{nameOf(e)}</b>
               <small>
-                {e.vendor} · {isNative(e) ? e.category : tr(e.category)}
+                {supportsChannels(e, channels)
+                  ? [e.vendor, isNative(e) ? e.category : tr(e.category)].filter(Boolean).join(' · ')
+                  : channels === 1
+                    ? tr('仅支持立体声')
+                    : tr('仅支持单声道')}
               </small>
             </span>
             {!!e.buses.length && <em>SC</em>}
-            <small>{isNative(e) ? 'VST3' : tr('内置')}</small>
+            <small>{formatOf(e)}</small>
           </button>
         ))}
         {!list.length && <p>{tr('没有匹配的效果器。')}</p>}
@@ -368,7 +387,7 @@ function SearchEffects({ node, replace }: { node: string; replace?: string }) {
         onClick={() => send('scan')}
       >
         <FolderSearch size={14} />
-        {s.scanning ? tr('扫描中…') : tr('扫描本机 VST3 效果器')}
+        {s.scanning ? tr('扫描中…') : tr('扫描 VST2 / VST3 效果器')}
       </button>
       <small>
         {!native
@@ -390,7 +409,7 @@ function Settings({ node: n, id }: { node: Track; id: string }) {
     <>
       <h3>{nameOf(p)}</h3>
       <p>
-        {p.vendor} · {isNative(p) ? p.category : tr(p.category)}
+        {p.vendor} · {isNative(p) ? [p.category, formatOf(p)].filter(Boolean).join(' · ') : tr(p.category)}
       </p>
       <p>
         {(

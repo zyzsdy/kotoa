@@ -5,8 +5,8 @@ import { Format, Gain, Meter, Mute, Name, Pin, Fader, openEffect, tint } from '.
 import { bypass, edit, locked, menu, updateNode, useStudio } from './studio'
 import {
   nameOf,
+  formatOf,
   incoming,
-  isNative,
   localFault,
   nodeOf,
   outgoing,
@@ -153,7 +153,7 @@ function EffectRow({
       </button>
       <button
         className="slot-label"
-        title={hostText(fault) || nameOf(p) + ' · ' + p.vendor}
+        title={hostText(fault) || [nameOf(p), p.vendor, formatOf(p)].filter(Boolean).join(' · ')}
         onClick={(e) => openEffect(n, p.id, e.currentTarget)}
       >
         {fault && <TriangleAlert size={12} />}
@@ -171,11 +171,9 @@ function EffectRow({
             ? tr('SC 活跃')
             : connected
               ? tr('SC 暂停')
-              : isNative(p)
-                ? 'VST3'
-                : p.type === 'limit'
-                  ? '−1 dBFS'
-                  : tr('内置')}
+              : p.type === 'limit'
+                ? '−1 dBFS'
+                : formatOf(p)}
       </button>
     </div>
   )
@@ -214,11 +212,11 @@ export function Mixer({ node: n }: { node: Track }) {
           <button
             className={'add-effect ' + (n.compact && n.slots.length ? 'tiny' : '')}
             disabled={locked(s)}
-            aria-label={nameOf(n) + tr(' 添加 VST3 插件')}
+            aria-label={nameOf(n) + tr(' 添加插件')}
             onClick={(e) => add(e.currentTarget)}
           >
             <Plus size={12} />
-            {(!n.compact || !n.slots.length) && tr('添加 VST3 插件')}
+            {(!n.compact || !n.slots.length) && tr('添加插件')}
           </button>
         </div>
       )}

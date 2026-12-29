@@ -1,13 +1,16 @@
 import type { Device, Effect, Faults, Scene } from './model'
 
 export type MeterFrame = [string, number, number, boolean, number, number, number]
+export type SkippedModule = { path: string; reason: string }
 export type HostMessage =
   | { type: 'meters'; levels: MeterFrame[]; cpu: number; drops: number; late?: number }
+  | { type: 'pluginProgress'; scanning: string }
   | {
       type: 'catalog'
       list: Effect[]
       scanning: string
       failures: number
+      skipped?: SkippedModule[]
       safe?: boolean
       folders?: string[]
     }

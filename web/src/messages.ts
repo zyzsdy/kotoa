@@ -183,18 +183,30 @@ export const messages: Record<string, [string, string]> = {
   ],
   '选择目录…': ['Choose folder…', 'フォルダーを選択…'],
   恢复默认: ['Restore defaults', '既定に戻す'],
-  'VST3 扫描目录': ['VST3 scan folders', 'VST3 スキャンフォルダー'],
-  '递归搜索这些目录中的 64 位 VST3 效果器。添加目录后请重新扫描。': [
-    'Search these folders and their subfolders for 64-bit VST3 effects. Rescan after adding a folder.',
-    'サブフォルダーを含めて 64 ビット VST3 エフェクトを検索します。フォルダー追加後は再スキャンしてください。',
+  'VST2 / VST3 扫描目录': ['VST2 / VST3 scan folders', 'VST2 / VST3 スキャンフォルダー'],
+  '递归查找 64 位效果器（.dll 和 .vst3）。请只添加可信目录，修改后重新扫描。同厂商同名插件优先使用 VST3。': [
+    'Scan folders and subfolders for 64-bit effects (.dll and .vst3). Only add trusted folders and rescan after changes. VST3 is preferred when the name and vendor match.',
+    'サブフォルダーを含めて 64 ビットのエフェクト（.dll と .vst3）を探します。信頼できるフォルダーのみ追加し、変更後は再スキャンしてください。メーカーと名前が同じ場合は VST3 を優先します。',
   ],
   移除目录: ['Remove folder', 'フォルダーを削除'],
   '移除目录 {0}': ['Remove folder {0}', 'フォルダー {0} を削除'],
   尚未添加目录: ['No folders added', 'フォルダーがありません'],
   '添加目录…': ['Add folder…', 'フォルダーを追加…'],
-  '已收录 {0} 个插件，跳过 {1} 个': [
-    '{0} plug-ins indexed · {1} skipped',
-    '登録済み {0} 件 · スキップ {1} 件',
+  'VST3 {0} 个 · VST2 {1} 个 · 跳过 {2} 个': [
+    'VST3 × {0} · VST2 × {1} · {2} skipped',
+    'VST3 {0} 件 · VST2 {1} 件 · スキップ {2} 件',
+  ],
+  查看跳过的插件及原因: ['Show skipped plug-ins and reasons', 'スキップしたプラグインと理由を表示'],
+  '仅支持 Windows x64 插件': ['Only Windows x64 plug-ins are supported', 'Windows x64 プラグインのみ対応'],
+  未找到可用的单声道或立体声效果器: [
+    'No usable mono or stereo effect found',
+    '使用可能なモノラルまたはステレオのエフェクトがありません',
+  ],
+  插件扫描超时: ['Scan timed out', 'スキャンがタイムアウトしました'],
+  插件扫描失败: ['Scan failed', 'スキャンに失敗しました'],
+  '插件需要交互，请先在厂商工具中完成设置': [
+    'The plug-in needs input. Complete setup in the vendor’s tool first.',
+    '操作が必要です。先にメーカーのツールで設定を完了してください。',
   ],
   安全模式已停用第三方插件扫描: [
     'Safe mode disables third-party plug-in scanning',
@@ -222,15 +234,15 @@ export const messages: Record<string, [string, string]> = {
   查看发布页: ['View release', 'リリースページを開く'],
   '开源协议 AGPLv3': ['AGPLv3 license', 'ライセンス AGPLv3'],
   开源致谢: ['Open source credits', 'オープンソース謝辞'],
-  '感谢 JUCE、React、Vite、TypeScript、Lucide、Plus Jakarta Sans、JetBrains Mono、OBS Studio 和 VST3 SDK 等开源项目。':
+  '感谢 JUCE、FST、React、Vite、TypeScript、Lucide、Plus Jakarta Sans、JetBrains Mono、OBS Studio 和 VST3 SDK 等开源项目。':
     [
-      'Thanks to the open source communities behind JUCE, React, Vite, TypeScript, Lucide, Plus Jakarta Sans, JetBrains Mono, OBS Studio and the VST3 SDK.',
-      'JUCE、React、Vite、TypeScript、Lucide、Plus Jakarta Sans、JetBrains Mono、OBS Studio、VST3 SDK などの開発者の皆様に感謝いたします。',
+      'Thanks to the open source communities behind JUCE, FST, React, Vite, TypeScript, Lucide, Plus Jakarta Sans, JetBrains Mono, OBS Studio and the VST3 SDK.',
+      'JUCE、FST、React、Vite、TypeScript、Lucide、Plus Jakarta Sans、JetBrains Mono、OBS Studio、VST3 SDK などの開発者の皆様に感謝いたします。',
     ],
   查看完整声明: ['View all notices', '全ての表記を表示'],
   全局设置: ['Settings', '全体設定'],
   常规: ['General', '一般'],
-  'VST3 插件': ['VST3 plug-ins', 'VST3 プラグイン'],
+  'VST 插件': ['VST plug-ins', 'VST プラグイン'],
   关于与更新: ['About & updates', '情報と更新'],
   关闭设置: ['Close settings', '設定を閉じる'],
   '侧链仅控制插件，不混入主路': [
@@ -280,7 +292,7 @@ export const messages: Record<string, [string, string]> = {
   主路延迟: ['Main delay ', 'メイン遅延 '],
   个采样以对齐侧链: [' samples to align sidechain', ' サンプルでサイドチェインに同期'],
   已旁通: ['Bypassed', 'バイパス中'],
-  '插入 VST3 插件': ['Insert VST3 plug-in', 'VST3 プラグインを挿入'],
+  插入插件: ['Insert plug-in', 'プラグインを挿入'],
   输出连线与取点位置: ['Output routes & taps', '出力経路と分岐点'],
   条: [' routes', ' 本'],
   从底部端口拖线到下游输入: [
@@ -474,9 +486,11 @@ export const messages: Record<string, [string, string]> = {
   内置: ['Built-in', '内蔵'],
   添加效果器: ['Add effect', 'エフェクトを追加'],
   仅侧链: ['SC only', 'SC のみ'],
-  '名称、厂商或分类': ['Name, vendor or category', '名前、メーカー、分類'],
+  插件格式: ['Plug-in format', 'プラグイン形式'],
+  '优先 VST3': ['Prefer VST3', 'VST3 優先'],
+  '名称、厂商、分类或格式': ['Name, vendor, category or format', '名前、メーカー、分類、形式'],
   '没有匹配的效果器。': ['No matching effects.', '該当するエフェクトはありません。'],
-  '扫描本机 VST3 效果器': ['Scan VST3 effects', 'VST3 をスキャン'],
+  '扫描 VST2 / VST3 效果器': ['Scan VST2 / VST3 effects', 'VST2 / VST3 をスキャン'],
   '扫描目录 {0} 个 · ': ['{0} folders · ', 'フォルダー {0} 件 · '],
   ' 个效果器': [' effects', ' 件'],
   ' 个模块未加载': [' modules skipped', ' 件をスキップ'],
@@ -592,6 +606,7 @@ export const messages: Record<string, [string, string]> = {
   跟随主推子音量与静音状态: ['Follows the main fader and mute', 'メインフェーダーとミュートに追従'],
   压缩前: ['Pre-comp', '圧縮前'],
   仅支持立体声: ['Stereo only', 'ステレオのみ'],
+  仅支持单声道: ['Mono only', 'モノラルのみ'],
   '进程捕获 · ': ['App · ', 'アプリ · '],
   待选择应用: ['Select app', 'アプリ未選択'],
   'OBS 音频源 · OBS ': ['OBS source · OBS ', 'OBS 音声 · OBS '],
@@ -643,8 +658,7 @@ export const messages: Record<string, [string, string]> = {
   折叠插件链: ['Collapse effects', 'プラグインを折りたたむ'],
   展开插件链: ['Expand effects', 'プラグインを展開'],
   '无效果器（直通）': ['No effects (direct)', 'エフェクトなし'],
-  '添加 VST3 插件': ['Add VST3 plug-in', 'VST3 を追加'],
-  ' 添加 VST3 插件': [' add VST3 plug-in', ' VST3 を追加'],
+  ' 添加插件': [' add plug-in', ' プラグインを追加'],
   输出增益: ['Output gain', '出力ゲイン'],
   '已备份旧场景。请在设备绑定中核对应用进程和输出。': [
     'Old scenes backed up. Verify app and output assignments.',
@@ -854,6 +868,10 @@ export const messages: Record<string, [string, string]> = {
     'チャンネルまたはサイドチェイン構成が非対応です',
   ],
   插件初始化失败: ['Plug-in initialization failed', '初期化に失敗しました'],
+  插件状态文件无效或无法读取: [
+    'The plug-in state file is invalid or unreadable',
+    'プラグインの状態ファイルが無効か読み込めません',
+  ],
   此插件不可用: ['Plug-in unavailable', 'プラグインは使用できません'],
   场景数据无效或过大: ['Scene data invalid or too large', 'シーンデータが無効または大きすぎます'],
   无效场景: ['Invalid scene', '無効なシーン'],
@@ -919,6 +937,10 @@ export const messages: Record<string, [string, string]> = {
   插件列表无法写入用户目录: [
     'Could not save the plug-in list in the user folder.',
     'プラグイン一覧をユーザーフォルダーに保存できません。',
+  ],
+  '插件列表损坏，请在全局设置中重新扫描': [
+    'The plug-in list is damaged. Rescan in Settings.',
+    'プラグイン一覧が破損しています。全体設定で再スキャンしてください。',
   ],
   '场景已删除，部分插件状态文件未能移除': [
     'Scene deleted. Some plug-in states could not be removed.',

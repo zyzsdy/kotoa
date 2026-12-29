@@ -3,16 +3,24 @@
 
 namespace kotoa {
 // Runs in a disposable process. No physical devices or user presets are touched.
-Value Plugins::check(const File& module, const File& folder) {
+Value Plugins::check(const File& module, const File& file, const Text& effectName) {
     const auto scanned = probe(module);
     if (!scanned.isArray() || !scanned.size()) return object({{"error", "no insert effects"}});
-    const auto& item = scanned[0];
+    int index = 0;
+    if (effectName.isNotEmpty()) {
+        while (index < scanned.size() && scanned[index]["effect"]["name"].toString() != effectName) ++index;
+        if (index == scanned.size()) return object({{"error", "effect not found"}, {"name", effectName}});
+    }
+    const auto& item = scanned[index];
+    const auto& layouts = item["effect"]["layouts"];
+    const int channels = layouts.getArray()->contains(2) ? 2 : 1;
     juce::PluginDescription desc;
     auto xml = juce::parseXML(item["xml"].toString());
     if (!xml || !desc.loadFromXml(*xml)) return object({{"error", "bad description"}});
-    juce::VST3PluginFormat fmt;
+    auto fmt = formatFor(module);
+    if (!fmt) return object({{"error", "unsupported module"}});
     Text why;
-    auto instance = fmt.createInstanceFromDescription(desc, 44100, maxBlock, why);
+    auto instance = fmt->createInstanceFromDescription(desc, 44100, maxBlock, why);
     if (!instance) return object({{"error", why}});
     Vst plugin(std::move(instance));
     Slot slot{"test", str(item["effect"]["type"])};
@@ -22,8 +30,7 @@ Value Plugins::check(const File& module, const File& folder) {
             slot.buses.push_back({int(bus["index"]), int(bus["channels"])});
             aux.push_back({int(bus["index"]), int(bus["channels"]), true});
         }
-    const auto file = folder;
-    if (!plugin.prepare(slot, 44100, 2, File())) return object({{"error", "layout refused"}});
+    if (!plugin.prepare(slot, 44100, channels, File())) return object({{"error", "layout refused"}});
     const auto energy = [&](Vst& instance, bool key, bool main) {
         double sum = 0;
         Block block;
@@ -60,12 +67,12 @@ Value Plugins::check(const File& module, const File& folder) {
         editor = ui != nullptr && ui->getWidth() > 0;
     }
     const bool saved = plugin.snapshot(file);
-    auto second = fmt.createInstanceFromDescription(desc, 44100, maxBlock, why);
+    auto second = fmt->createInstanceFromDescription(desc, 44100, maxBlock, why);
     bool restored = false;
     double restoredKey = 0;
     if (second && saved) {
         Vst clone(std::move(second));
-        restored = clone.prepare(slot, 44100, 2, file);
+        restored = clone.prepare(slot, 44100, channels, file);
         if (restored) {
             juce::MessageManager::getInstance()->runDispatchLoopUntil(100);
             energy(clone, false, true);
@@ -74,6 +81,7 @@ Value Plugins::check(const File& module, const File& folder) {
         }
     }
     return object({{"effect", item["effect"]},
+                   {"channels", channels},
                    {"parameters", names},
                    {"dryKeyRms", low},
                    {"loudKeyRms", high},
