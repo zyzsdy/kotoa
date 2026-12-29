@@ -140,9 +140,17 @@ int main() {
         for (auto* id : {"gate", "eq", "duck", "fold", "limit"}) plan->plugin(id).effect->setParams(settings);
         plan->plugin("duck").bypass = bool((i / 40) % 2);
         engine.panic = i % 200 == 199;
-        inside = true;
-        engine.process(240);
-        inside = false;
+        if (i >= loops / 2 && i % 11 == 0) {
+            Engine::Edit edit(engine);
+            edit.replace(i % 2 ? first : second);
+            inside = true;
+            engine.process(240);
+            inside = false;
+        } else {
+            inside = true;
+            engine.process(240);
+            inside = false;
+        }
         engine.collect();
     }
     const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();

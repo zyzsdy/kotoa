@@ -678,12 +678,12 @@ export function start() {
   else {
     send('ready')
     if (!waitingForDefaults) {
-      publish(state.scene)
-      // The active scene starts first. Prepare each saved rack exactly once
-      // without activating its routes or opening any of its devices.
+      // Decode saved presets on the shared processors before audio starts.
+      // Only the active scene can open devices or activate routes.
       if (native)
         for (const scene of state.scenes.slice(1))
           if (scene.nodes.some((n) => n.slots.length)) send('prepareScene', { scene })
+      publish(state.scene)
     }
     if (storageError) notify(hostText(storageError), true)
     else if (warning) notify(hostText(warning), !warning.startsWith('已备份旧场景'))

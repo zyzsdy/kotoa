@@ -159,6 +159,8 @@ struct Effect {
     virtual ~Effect() = default;
     virtual void process(Block& io, int frames, std::span<Auxiliary> aux) noexcept = 0;
     virtual void setParams(const BuiltinParams&) noexcept {}
+    // Called only while the render thread is outside the processing graph.
+    virtual void recall(const BuiltinParams& p) noexcept { setParams(p); }
     virtual int latency() const noexcept { return 0; }
     virtual float reduction() const noexcept { return 0.f; }
     virtual bool failed() const noexcept { return false; }
@@ -167,7 +169,7 @@ struct Effect {
 struct Bus {
     int index = 1;
     int channels = 2;
-    bool operator==(const Bus&) const = default;
+    auto operator<=>(const Bus&) const = default;
 };
 
 struct Slot {

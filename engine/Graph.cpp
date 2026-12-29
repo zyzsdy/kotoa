@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "Graph.h"
+#include <chrono>
 #include <set>
+#include <thread>
 #include <tuple>
 
 namespace kotoa {
@@ -38,6 +40,7 @@ void Endpoint::begin(Kind kind, int frames, std::uint64_t tick) noexcept {
     started = tick;
     if (const auto active = connection.load(); lastConnection != active) {
         lastConnection = active;
+        tail = {};
         open = Ramp{};
     }
     data.clear(frames);
@@ -55,7 +58,7 @@ void Endpoint::begin(Kind kind, int frames, std::uint64_t tick) noexcept {
         open = Ramp{};
 }
 
-void Endpoint::finish(int frames, std::uint64_t tick, bool panic) noexcept {
+void Endpoint::finish(int frames, std::uint64_t tick, bool panic, bool smooth) noexcept {
     if (committed == tick) return;
     committed = tick;
     const bool live = ready.load() && lastConnection == connection.load() && !panic;
@@ -69,9 +72,13 @@ void Endpoint::finish(int frames, std::uint64_t tick, bool panic) noexcept {
             for (int c = 0; c < 2; ++c) {
                 float& x = data[c][i];
                 x = std::isfinite(x) ? scale * x : 0.f;
+                // A shared processor cannot render the old and new scene
+                // simultaneously. Smooth the boundary from the last sample.
+                if (smooth && i < 48) x = std::lerp(tail[c], x, float(i + 1) / std::min(frames, 48));
             }
         }
     }
+    for (int c = 0; c < 2; ++c) tail[c] = data[c][frames - 1];
     write(data, frames);
 }
 
@@ -136,8 +143,7 @@ struct Plan::Stage {
         return StereoMatrix::channels(mode == ChannelMode::automatic && spec->channels == 1 ? ChannelMode::sum
                                                                                             : mode);
     }
-    // A dormant scene retains its processors and controls, but samples from
-    // the previous timeline must not leak out of alignment or SRC buffers.
+    // Samples from the previous timeline must not leak out of alignment or SRC buffers.
     void resume() noexcept {
         prime = insertDelay;
         for (auto& fx : rack) {
@@ -207,18 +213,31 @@ struct Plan::Stage {
     }
 };
 
+void validateNode(const Node& n) {
+    requireId(n.id);
+    validateControl(n);
+    if ((n.rate != 44100 && n.rate != clockRate) || (n.channels != 1 && n.channels != 2) ||
+        (n.kind != Kind::mixer && (n.rate != clockRate || n.device.empty() || !n.slots.empty())) ||
+        n.slots.size() > 64)
+        throw GraphError("节点格式无效", {n.id});
+    for (const auto& slot : n.slots) {
+        requireId(slot.id);
+        if (slot.buses.size() > 16) throw GraphError("辅助总线过多", {n.id});
+        std::set<int> ids;
+        for (const auto& b : slot.buses)
+            if (b.index < 1 || b.index > 64 || (b.channels != 1 && b.channels != 2) ||
+                !ids.insert(b.index).second)
+                throw GraphError("辅助总线无效", {n.id});
+    }
+}
+
 Plan::~Plan() = default;
 Plan::Plan(Graph input, const Connect& connect, const Instantiate& instantiate) : graph(std::move(input)) {
     if (graph.nodes.size() > 256 || graph.wires.size() > 2048) throw GraphError("超出音频处理容量");
     std::unordered_map<Id, std::pair<Kind, std::shared_ptr<Endpoint>>> ports;
     for (auto& n : graph.nodes) {
-        requireId(n.id);
-        validateControl(n);
+        validateNode(n);
         if (nodeById.contains(n.id)) throw GraphError("重复节点", {n.id});
-        if ((n.rate != 44100 && n.rate != clockRate) || (n.channels != 1 && n.channels != 2) ||
-            (n.kind != Kind::mixer && (n.rate != clockRate || n.device.empty() || !n.slots.empty())) ||
-            n.slots.size() > 64)
-            throw GraphError("节点格式无效", {n.id});
         auto& s = *stages.emplace_back(std::make_unique<Stage>());
         nodeById.emplace(n.id, &s);
         s.spec = &n;
@@ -236,7 +255,6 @@ Plan::Plan(Graph input, const Connect& connect, const Instantiate& instantiate) 
             s.connection = s.port->connection.load();
         }
         for (auto& slot : n.slots) {
-            requireId(slot.id);
             if (slotById.contains(slot.id)) throw GraphError("重复插件实例", {n.id});
             auto& fx = *s.rack.emplace_back(std::make_unique<Processor>());
             slotById.emplace(slot.id, &fx);
@@ -244,14 +262,7 @@ Plan::Plan(Graph input, const Connect& connect, const Instantiate& instantiate) 
             fx.wet = Ramp(slot.bypass ? 0.f : 1.f);
             fx.effect = instantiate(slot, n.rate, n.channels);
             if (!fx.effect && slot.error.empty()) slot.error = "缺失插件";
-            if (slot.buses.size() > 16) throw GraphError("辅助总线过多", {n.id});
-            std::set<int> ids;
-            for (const auto& b : slot.buses) {
-                if (b.index < 1 || b.index > 64 || (b.channels != 1 && b.channels != 2) ||
-                    !ids.insert(b.index).second)
-                    throw GraphError("辅助总线无效", {n.id});
-                fx.aux.push_back({b.index, b.channels});
-            }
+            for (const auto& b : slot.buses) fx.aux.push_back({b.index, b.channels});
             s.auxDelay.push_back(0);
         }
     }
@@ -408,15 +419,33 @@ bool Plan::structurallyEqual(const Graph& other) const {
     return true;
 }
 
-void Plan::setControls(const Graph& next) {
+void Plan::setControls(const Graph& next, bool recall) {
     if (!structurallyEqual(next)) throw GraphError("拓扑已改变");
     for (const auto& n : next.nodes) validateControl(n);
     for (const auto& n : next.nodes) {
-        params(n.id).set(n);
+        auto& stage = *nodeById.at(n.id);
+        stage.controls.set(n);
+        if (recall) {
+            stage.resume();
+            stage.fader = Ramp(gain(n.db));
+            stage.audible = Ramp(n.mute ? 0.f : 1.f);
+            stage.processing = Ramp(n.bypass ? 0.f : 1.f);
+            stage.stereo = StereoControl(stage.matrix());
+            auto& meter = stage.controls.meter;
+            for (int c = 0; c < 2; ++c) meter.peak[c] = meter.rms[c] = meter.inputPeak[c] = 0.f;
+            meter.reduction = 0.f;
+            meter.clip = false;
+        }
         for (const auto& slot : n.slots) {
             auto& fx = plugin(slot.id);
             fx.bypass = slot.bypass;
-            if (fx.effect) fx.effect->setParams(slot.params);
+            if (recall) fx.wet = Ramp(slot.bypass ? 0.f : 1.f);
+            if (fx.effect) {
+                if (recall)
+                    fx.effect->recall(slot.params);
+                else
+                    fx.effect->setParams(slot.params);
+            }
         }
     }
 }
@@ -480,13 +509,38 @@ void Plan::render(std::uint64_t tick, int count, int progress, bool leaving, boo
     }
 }
 
-void Plan::commit(std::uint64_t clock, int frames, bool panic) noexcept {
+void Plan::commit(std::uint64_t clock, int frames, bool panic, bool smooth) noexcept {
     for (auto* s : order)
         if (s->spec->kind == Kind::destination && s->attached &&
             s->connection.load() == s->port->connection.load()) {
-            s->port->finish(frames, clock, panic);
+            s->port->finish(frames, clock, panic, smooth);
             s->controls.meter.measure(s->port->data, frames);
         }
+}
+
+void Plan::drain(std::uint64_t clock, int frames, bool panic) noexcept {
+    for (auto* s : order) {
+        if (!s->port || s->connection.load() != s->port->connection.load()) continue;
+        s->port->begin(s->spec->kind, frames, clock);
+        if (s->spec->kind == Kind::destination) s->port->finish(frames, clock, panic, true);
+    }
+}
+
+Engine::Edit::Edit(Engine& owner) : engine(owner) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
+    while (engine.processing.test_and_set(std::memory_order_acquire)) {
+        if (std::chrono::steady_clock::now() >= deadline) throw GraphError("插件仍在处理音频，请稍后重试");
+        std::this_thread::yield();
+    }
+}
+Engine::Edit::~Edit() {
+    engine.processing.clear(std::memory_order_release);
+    // Destruction of retired processors must not lengthen the handoff.
+    engine.collect();
+}
+void Engine::Edit::replace(std::shared_ptr<Plan> next) {
+    if (auto* unused = engine.pending.exchange(new Publication{std::move(next)})) engine.retire(unused);
+    engine.replace = true;
 }
 
 Engine::~Engine() {
@@ -518,7 +572,24 @@ void Engine::collect() {
 
 void Engine::process(int count) noexcept {
     if (count <= 0 || count > maxBlock) return;
-    if (!old) {
+    const auto tick = rendered.load(std::memory_order_relaxed);
+    const bool silent = panic.load();
+    if (processing.test_and_set(std::memory_order_acquire)) {
+        if (current) current->plan->drain(tick, count, silent);
+        interrupted = true;
+        rendered.store(tick + count, std::memory_order_release);
+        return;
+    }
+    const bool smooth = interrupted || replace;
+    interrupted = false;
+    if (replace) {
+        if (old) retire(old);
+        if (current) retire(current);
+        old = nullptr;
+        current = pending.exchange(nullptr);
+        progress = fadeFrames;
+        replace = false;
+    } else if (!old) {
         if (auto* next = pending.exchange(nullptr)) {
             // A -> B -> A within one block coalesces to A. Never process
             // the same stateful plug-in twice for a single block.
@@ -531,11 +602,9 @@ void Engine::process(int count) noexcept {
             }
         }
     }
-    const auto tick = rendered.load(std::memory_order_relaxed);
-    const bool silent = panic.load();
     if (old) old->plan->render(tick, count, progress, true, silent);
     if (current) current->plan->render(tick, count, progress, false, silent);
-    if (current) current->plan->commit(tick, count, silent);
+    if (current) current->plan->commit(tick, count, silent, smooth);
     if (old) old->plan->commit(tick, count, silent);
     progress = std::min(fadeFrames, progress + count);
     if (old && progress == fadeFrames) {
@@ -543,5 +612,6 @@ void Engine::process(int count) noexcept {
         old = nullptr;
     }
     rendered.store(tick + count, std::memory_order_release);
+    processing.clear(std::memory_order_release);
 }
 } // namespace kotoa

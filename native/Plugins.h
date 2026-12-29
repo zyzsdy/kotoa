@@ -4,17 +4,28 @@
 #include <mutex>
 
 namespace kotoa {
-struct Vst final : Effect, private juce::AudioPlayHead {
+struct Vst final : Effect, private juce::AudioPlayHead, private juce::AudioProcessorListener {
     std::unique_ptr<juce::AudioPluginInstance> processor;
     explicit Vst(std::unique_ptr<juce::AudioPluginInstance>);
     ~Vst() override;
     bool prepare(Slot&, int rate, int channels, const File& snapshot);
     void process(Block& audio, int frames, std::span<Auxiliary> aux) noexcept override;
     int latency() const noexcept override;
+    static constexpr auto maxStateBytes = 64 * 1024 * 1024;
+    bool readSnapshot(const File&, juce::MemoryBlock&) const;
+    bool restore(const juce::MemoryBlock&);
     bool snapshot(const File& state);
+    void flushParameters();
+    // Native editors can change private state without reporting a parameter.
+    void markEdited() noexcept { edited.store(true, std::memory_order_relaxed); }
+    bool needsSnapshot() const noexcept { return edited.load(std::memory_order_relaxed); }
+    void captured() noexcept { edited.store(false, std::memory_order_relaxed); }
     bool failed() const noexcept override { return fault.load(); }
 
   private:
+    void audioProcessorParameterChanged(juce::AudioProcessor*, int, float) override { markEdited(); }
+    void audioProcessorChanged(juce::AudioProcessor*, const ChangeDetails&) override { markEdited(); }
+    std::atomic<bool> edited{};
     juce::Optional<PositionInfo> getPosition() const override;
     std::shared_ptr<void> module;
     bool fixedPins = false;
@@ -37,6 +48,7 @@ class Plugins {
     void open(const Id& id, Plan& plan);
     void closeAll();
     bool save(Plan* plan, const Id& scene);
+    File stateFile(const Id& scene, const Slot& slot) const;
     void deleteStates(const Id& scene, const Graph& graph);
     bool copyStates(const Id& from, const Id& to, const Graph& graph);
     std::unique_ptr<Effect> create(Slot& slot, int rate, int channels, const Id& scene);
@@ -50,7 +62,6 @@ class Plugins {
     static Value check(const File& module, const File& state, const Text& effectName = {});
 
   private:
-    File stateFile(const Id& scene, const Slot& slot) const;
     File root;
     std::vector<File> folders;
     bool allowed(const juce::PluginDescription&) const;

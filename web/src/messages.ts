@@ -957,6 +957,23 @@ export const messages: Record<string, [string, string]> = {
     'チャンネルまたはサイドチェイン構成が非対応です',
   ],
   插件初始化失败: ['Plug-in initialization failed', '初期化に失敗しました'],
+  '插件仍在处理音频，请稍后重试': [
+    'A plug-in is still processing audio. Please try again shortly.',
+    'プラグインが音声を処理中です。しばらくしてから再試行してください。',
+  ],
+  无法读取插件初始状态: ['Could not read the initial plug-in state', 'プラグインの初期状態を読み取れません'],
+  '无法读取插件参数，已保留原场景': [
+    'Could not read plug-in settings. The current scene was kept.',
+    'プラグインの設定を読み取れないため、現在のシーンを維持しました。',
+  ],
+  '无法恢复插件参数，已保留原场景': [
+    'Could not recall plug-in settings. The current scene was kept.',
+    'プラグインの設定を復元できないため、現在のシーンを維持しました。',
+  ],
+  '无法还原插件状态，已安全静音': [
+    'Could not restore the previous plug-in state. Audio muted for safety.',
+    '元のプラグインの状態に戻せないため、安全のために消音しました。',
+  ],
   插件状态文件无效或无法读取: [
     'The plug-in state file is invalid or unreadable',
     'プラグインの状態ファイルが無効か読み込めません',

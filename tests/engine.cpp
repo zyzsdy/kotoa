@@ -260,6 +260,59 @@ void testSceneRecall() {
     CHECK(std::all_of(samples[0].begin(), samples[0].begin() + 240, [](float x) { return x == 0; }));
 }
 
+void testSharedProcessor() {
+    struct Count final : Effect {
+        int calls = 0;
+        void process(Block&, int, std::span<Auxiliary>) noexcept override { ++calls; }
+    };
+    auto in = std::make_shared<Device>(), out = std::make_shared<Device>();
+    const auto connect = [&](const Id&, Kind kind) { return kind == Kind::source ? in : out; };
+    auto processor = std::make_shared<Count>();
+    const auto bind = [&](Slot&, int, int) { return processor; };
+    Graph g{{source("in"), {"mix", Kind::mixer, 48000, 2, "", 0, false, {{"fx", "eq"}}}, sink("out")},
+            {{"a", "in", "mix"}, {"b", "mix", "out"}}};
+    auto a = std::make_shared<Plan>(g, connect, bind);
+    g.nodes[1].mute = true;
+    auto b = std::make_shared<Plan>(g, connect, bind);
+    Engine engine;
+    engine.publish(a);
+    engine.process(480);
+    CHECK(processor->calls == 1 && out->last[0][479] == in->l);
+    {
+        Engine::Edit edit(engine);
+        // A slow state transfer must never block, double-process, or leak
+        // unprocessed mic input. Continue draining the endpoints instead.
+        engine.process(240);
+        CHECK(processor->calls == 1 && in->reads == 2 && out->writes == 2);
+        CHECK(out->last[0][0] > 0.f && out->last[0][0] < in->l && out->last[0][47] == 0.f);
+        engine.process(240);
+        CHECK(out->last[0][0] == 0.f && out->last[0][239] == 0.f);
+        edit.replace(b);
+    }
+    engine.process(240);
+    CHECK(processor->calls == 2 && out->last[0][239] == 0.f);
+    for (int i = 0; i < 50; ++i) {
+        Engine::Edit edit(engine);
+        edit.replace(i % 2 ? a : b);
+    }
+    engine.process(240);
+    CHECK(processor->calls == 3 && out->last[0][239] == in->l);
+    {
+        Engine::Edit edit(engine);
+        a->setControls(g, true);
+        edit.replace(a);
+    }
+    engine.process(240);
+    CHECK(processor->calls == 4 && out->last[0][0] > 0 && out->last[0][47] == 0.f);
+    engine.panic = true;
+    {
+        Engine::Edit edit(engine);
+        engine.process(240);
+        CHECK(out->last[0][0] == 0.f);
+    }
+    CHECK(in->reads == 7 && out->writes == 7 && engine.rendered == 1920);
+}
+
 void testHandoff() {
     Bench bench;
     const auto g = scenario();
@@ -287,6 +340,7 @@ int main() {
     testValidation();
     testSharedAndFade();
     testSceneRecall();
+    testSharedProcessor();
     testHandoff();
     std::cout << assertions << " assertions passed\n";
 }

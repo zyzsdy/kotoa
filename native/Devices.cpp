@@ -477,8 +477,7 @@ void Devices::activate(const Graph& graph, Backend mode, const Id& scene) {
     activeScene = scene;
     live = true;
     if (recalled) reopen(*recalled);
-    // Dormant graphs still reference their ports. Keep those identities
-    // available to subsequent graphs, even when the driver is closed.
+    // Keep ports referenced by a graph until its last audio block is retired.
     std::erase_if(ports, [&](const auto& item) {
         return !selected.contains(item.first) && item.second.use_count() == 1 && !item.second->isVirtual();
     });

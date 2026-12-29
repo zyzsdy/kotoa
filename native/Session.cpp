@@ -114,8 +114,11 @@ Value Session::connectionState(bool panic) const {
 }
 bool Session::saveState(const Value& connections) {
     bool saved = connections.isVoid() || connectionFile.replaceWithText(json(connections));
-    for (const auto& [id, scene] : scenes)
-        if (scene.visited && !plugins.save(scene.plan.get(), id)) saved = false;
+    // The live processor may be shared by every scene. Never save its
+    // current values over a dormant scene's snapshot.
+    if (!plugins.save(plan.get(), sceneId)) saved = false;
+    for (const auto& [id, rack] : scenes)
+        if (id != sceneId && !Racks::save(rack)) saved = false;
     return saved;
 }
 bool Session::flush() {
@@ -164,22 +167,10 @@ void Session::process(std::stop_token stop) {
     }
 }
 
-Session::PreparedScene& Session::prepare(const Id& id, const Graph& graph, bool force) {
-    // Slot IDs survive "Save as". A VST's opaque state and DSP history belong
-    // to a scene, even when another scene has exactly the same topology.
-    if (auto it = scenes.find(id); it != scenes.end()) {
-        auto& cached = it->second;
-        if (!force && cached.plan->structurallyEqual(graph)) {
-            cached.plan->setControls(graph);
-            return cached;
-        }
-        if (cached.visited && !plugins.save(cached.plan.get(), id))
-            error(post, Text::fromUTF8("部分插件状态无法保存，请检查用户目录"));
-    }
-    auto next = std::make_shared<Plan>(
-        graph, [&](const Id& key, Kind kind) { return devices.bind(key, kind); },
-        [&](Slot& slot, int rate, int channels) { return plugins.create(slot, rate, channels, id); });
-    return scenes.insert_or_assign(id, PreparedScene{std::move(next)}).first->second;
+Racks::Rack Session::prepare(const Id& id, const Graph& graph, bool force) {
+    static const Racks::Rack empty;
+    const auto previous = scenes.find(id);
+    return racks.prepare(id, graph, previous == scenes.end() ? empty : previous->second, force);
 }
 
 void Session::sync(const Value& scene, bool force, int tx, const Id& copyFrom) {
@@ -196,28 +187,63 @@ void Session::sync(const Value& scene, bool force, int tx, const Id& copyFrom) {
     // not replace the current mix with default VST settings.
     if (!copyFrom.empty() &&
         (copyFrom != sceneId || !plan || scenes.contains(id) || !plan->structurallyEqual(graph) ||
-         !plugins.save(plan, sceneId) || !plugins.copyStates(sceneId, id, graph)))
+         !plugins.save(plan.get(), sceneId) || !plugins.copyStates(sceneId, id, graph)))
         throw GraphError("无法复制插件状态，已保留原场景");
-    auto& next = prepare(id, graph, force);
-    if (plan != next.plan.get() || mode != devices.backend) {
-        const bool starting = plan == nullptr;
+    const bool starting = !plan;
+    const bool switching = sceneId != id;
+    const bool sameGraph = plan && plan->structurallyEqual(graph);
+    if (!force && !switching && sameGraph && mode == devices.backend) {
+        plan->setControls(graph);
+    } else {
+        if (!starting && !switching && (force || !sameGraph) && !plugins.save(plan.get(), id))
+            error(post, Text::fromUTF8("部分插件状态无法保存，请检查用户目录"));
+        auto rack = prepare(id, graph, force);
+        auto build = [&] {
+            return std::make_shared<Plan>(
+                graph, [&](const Id& key, Kind kind) { return devices.bind(key, kind); },
+                [&](Slot& slot, int, int) { return Racks::bind(rack, slot); });
+        };
+        auto next = !force && sameGraph && Racks::matches(rack, *plan) ? plan : build();
         plugins.closeAll();
-        if (!autoConnect && sceneId != id && devices.live) devices.stopAll();
-        devices.activate(graph, mode, autoConnect ? id : Id{});
-        if (starting && autoConnect && connectionFile.existsAsFile()) {
-            const auto previous = juce::JSON::parse(connectionFile);
-            if (bool(previous["panic"])) {
-                engine.panic = true;
-                post(object({{"type", "safety"}, {"panic", true}}));
+        {
+            Engine::Edit edit(engine);
+            if (plan) Racks::capture(scenes.at(sceneId));
+            try {
+                Racks::recall(rack);
+                // Some presets change latency. Recompute compensation using
+                // the already running effects, never re-prepare the plug-ins.
+                if (!Racks::matches(rack, *next)) next = build();
+                next->setControls(graph, true);
+            } catch (...) {
+                if (plan) {
+                    try {
+                        Racks::recall(scenes.at(sceneId));
+                    } catch (...) {
+                        suspend(Text::fromUTF8("无法还原插件状态，已安全静音"));
+                        throw GraphError("无法还原插件状态，已安全静音");
+                    }
+                }
+                throw;
             }
-            if (!previous["scene"].isString() || !previous["panic"].isBool() ||
-                (str(previous["scene"]) == id && !devices.restore(previous)))
-                error(post, Text::fromUTF8("设备连接记录损坏，请逐路确认"));
+            if (!autoConnect && switching && devices.live) devices.stopAll();
+            devices.activate(graph, mode, autoConnect ? id : Id{});
+            if (starting && autoConnect && connectionFile.existsAsFile()) {
+                const auto previous = juce::JSON::parse(connectionFile);
+                if (bool(previous["panic"])) {
+                    engine.panic = true;
+                    post(object({{"type", "safety"}, {"panic", true}}));
+                }
+                if (!previous["scene"].isString() || !previous["panic"].isBool() ||
+                    (str(previous["scene"]) == id && !devices.restore(previous)))
+                    error(post, Text::fromUTF8("设备连接记录损坏，请逐路确认"));
+            }
+            next->attachPorts();
+            edit.replace(next);
         }
-        next.plan->attachPorts();
-        if (plan != next.plan.get()) plan = engine.publish(next.plan);
-        next.visited = true;
+        plan = std::move(next);
+        scenes.insert_or_assign(id, std::move(rack));
         sceneId = id;
+        if (!switching && (!sameGraph || force)) Racks::trim(scenes, sceneId);
         failedPlugins.clear();
         post(devices.status());
     }
@@ -298,7 +324,13 @@ void Session::command(const Value& msg) {
         } else if (action == "prepareScene") {
             const auto& scene = msg["scene"];
             const auto key = str(scene["id"]);
-            if (key != sceneId) prepare(key, parseScene(scene), false);
+            if (key != sceneId) {
+                auto rack = prepare(key, parseScene(scene), false);
+                // Decode stored presets before audio starts. A late prepare
+                // must never change settings under an active editor or graph.
+                if (!plan) Racks::recall(rack);
+                scenes.insert_or_assign(key, std::move(rack));
+            }
         } else if (action == "sync") {
             sync(msg["scene"], false, tx, str(msg["copyFrom"]));
         } else if (action == "panic") {
@@ -330,6 +362,7 @@ void Session::command(const Value& msg) {
             if (!removed.empty() && removed != sceneId) {
                 const auto graph = parseScene(msg["scene"]);
                 scenes.erase(removed);
+                Racks::trim(scenes, sceneId);
                 devices.forget(removed);
                 plugins.deleteStates(removed, graph);
             }
@@ -392,7 +425,7 @@ void Session::tick() {
         else
             lastTelemetry += 1000. / 30;
         meters();
-        plugins.poll(plan, sceneId);
+        plugins.poll(plan.get(), sceneId);
     }
     if (now - lastDevices > 1500) {
         lastDevices = now;

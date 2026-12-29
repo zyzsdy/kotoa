@@ -206,11 +206,13 @@ Value scanChild(const File& module, std::stop_token stop, const Report& report, 
 Vst::Vst(std::unique_ptr<juce::AudioPluginInstance> p) : processor(std::move(p)) {
     const auto desc = processor->getPluginDescription();
     fixedPins = desc.pluginFormatName == juce::VSTPluginFormat::getFormatName();
+    processor->addListener(this);
     HMODULE image{};
     if (GetModuleHandleExW(0, desc.fileOrIdentifier.toWideCharPointer(), &image))
         module.reset(image, [](void* handle) { FreeLibrary(static_cast<HMODULE>(handle)); });
 }
 Vst::~Vst() {
+    processor->removeListener(this);
     if (prepared) processor->releaseResources();
     processor->setPlayHead(nullptr);
     processor.reset();
@@ -228,17 +230,36 @@ juce::Optional<juce::AudioPlayHead::PositionInfo> Vst::getPosition() const {
     info.setIsPlaying(true);
     return info;
 }
+bool Vst::readSnapshot(const File& file, juce::MemoryBlock& bytes) const {
+    if (!file.existsAsFile() || file.getSize() > maxStateBytes || !file.loadFileAsData(bytes) ||
+        !bytes.getSize() || bytes.getSize() > maxStateBytes)
+        return false;
+    // A JUCE wrapper can silently ignore an invalid envelope. In a shared
+    // instance that would expose the previous scene's settings.
+    if (fixedPins) {
+        const std::string_view data(static_cast<const char*>(bytes.getData()), bytes.getSize());
+        return data.size() >= 28 && (data.starts_with("CcnK") || data.starts_with("KncC"));
+    }
+    auto xml = juce::AudioProcessor::getXmlFromBinary(bytes.getData(), int(bytes.getSize()));
+    return xml && xml->hasTagName("VST3PluginState") &&
+           (xml->getChildByName("IComponent") || xml->getChildByName("IEditController"));
+}
+bool Vst::restore(const juce::MemoryBlock& bytes) {
+    if (auto* vst = processor->getVSTClient())
+        return vst->loadFromFXBFile({static_cast<const std::byte*>(bytes.getData()), bytes.getSize()});
+    processor->setStateInformation(bytes.getData(), int(bytes.getSize()));
+    return true;
+}
+
 bool Vst::prepare(Slot& slot, int rate, int channels, const File& snapshot) {
     if (processor->getBusCount(true) < 1 || processor->getBusCount(false) < 1) return false;
     processor->releaseResources();
     if (snapshot.exists()) {
         juce::MemoryBlock bytes;
-        if (!snapshot.existsAsFile() || snapshot.getSize() > 64 * 1024 * 1024 ||
-            !snapshot.loadFileAsData(bytes) || !bytes.getSize()) {
+        if (!readSnapshot(snapshot, bytes) || !restore(bytes)) {
             slot.error = "插件状态文件无效或无法读取";
             return false;
         }
-        processor->setStateInformation(bytes.getData(), int(bytes.getSize()));
     }
     if (!configureLayout(*processor, channels, slot.buses, fixedPins)) return false;
     mainChannels = channels;
@@ -306,6 +327,15 @@ void Vst::process(Block& audio, int n, std::span<Auxiliary> aux) noexcept {
     busy.clear(std::memory_order_release);
 }
 
+void Vst::flushParameters() {
+    // VST2 writes through immediately. VST3 sends changes to its component
+    // at process(). Flush the parameter queue without advancing transport.
+    if (fixedPins) return;
+    juce::AudioBuffer<float> empty(buffer.getArrayOfWritePointers(), buffer.getNumChannels(), 0);
+    midi.clear();
+    processor->processBlock(empty, midi);
+}
+
 bool Vst::snapshot(const File& state) {
     if (fault.load()) return false;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(40);
@@ -315,12 +345,13 @@ bool Vst::snapshot(const File& state) {
     }
     juce::MemoryBlock block;
     try {
+        flushParameters();
         processor->getStateInformation(block);
     } catch (...) {
         fault.store(true);
     }
     busy.clear(std::memory_order_release);
-    if (!block.getSize() || block.getSize() > 64 * 1024 * 1024) return false;
+    if (fault.load() || !block.getSize() || block.getSize() > maxStateBytes) return false;
     state.getParentDirectory().createDirectory();
     return state.replaceWithData(block.getData(), block.getSize());
 }
@@ -589,7 +620,7 @@ std::unique_ptr<Effect> Plugins::create(Slot& slot, int rate, int channels, cons
         }
         auto fx = std::make_unique<Vst>(std::move(p));
         slot.error.clear();
-        if (!fx->prepare(slot, rate, channels, stateFile(scene, slot))) {
+        if (!fx->prepare(slot, rate, channels, scene.empty() ? File{} : stateFile(scene, slot))) {
             if (slot.error.empty()) slot.error = "插件不接受当前声道或侧链布局";
             return {};
         }
@@ -610,6 +641,7 @@ void Plugins::open(const Id& id, Plan& plan) {
         error(send, Text::fromUTF8("此插件不可用"));
         return;
     }
+    fx->markEdited();
     editors[id] = std::make_unique<Editor>(*fx->processor);
     send(object({{"type", "editor"}, {"id", Text(id)}, {"open", true}}));
 }

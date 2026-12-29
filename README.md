@@ -33,7 +33,7 @@
 - 内置噪声门限、EQ、侧链压缩器、母带限幅器和单声道合并。单击插件名称调整参数，设置随场景保存。[混音器和内置插件](docs/quick-start.md#混音器和内置插件)
 - 可扫描本机 x64 VST2 和 VST3 效果器，打开独立原生编辑器并按场景保存插件状态。同厂商同名的可用版本优先显示 VST3。
 - 直播控台自动锁定拓扑，置顶悬浮条提供推子微调、通道静音和紧急总静音。按住 Ctrl 拖动推子、滚动滚轮或按方向键，每步微调 0.05 dB。
-- 切换场景时复用已准备的插件和两边都已确认的相同设备连接。每个场景分别保留插件参数、旁通和推子设置。可在场景菜单中另存副本或删除场景。删除最后一个场景时会新建空白场景。
+- 同款插件在采样率、声道和侧链布局相同的场景之间共用实例，各场景分别保存参数、旁通和推子设置。切换时复用两边都已确认的相同设备连接。可在场景菜单中另存副本或删除场景。删除最后一个场景时会新建空白场景。
 
 | [逆向溯源](docs/screenshots/trace.png) | [直播控台](docs/screenshots/live.png) | [悬浮条](docs/screenshots/mini.png) |
 | --- | --- | --- |
@@ -69,6 +69,7 @@
 - `-SkipRestore` 复用已恢复的 `.deps` 和 `web\node_modules`。可在 `.deps` 缓存 `JUCE-9.0.7.zip`、`FST-v0.177.0.zip`、`obs-studio-32.0.1.zip` 和打包所需的 `VBCABLE_Driver_Pack46.zip`。构建会核对 SHA-256。用 `-Jobs 4` 等选项限制并行编译数量。
 - `-Check` 运行 Vitest、Edge 中的 Playwright、CTest 和隐藏的原生窗口测试。后者将截图和状态写至可执行文件旁的 `validation`，使用独立资料目录。有本地 OBS 时额外测试插件，非标准位置可在 CMake 中指定 `KOTOA_OBS_BIN`。配合 `-Package` 还会解压桌面 ZIP 复测。真实麦克风与进程回环探针需[单独运行](docs/07-audio-backends.md)。
 - `-SidechainPlugin '完整的本地 VST 压缩器路径'` 可额外运行已安装的外部侧链压缩器测试。该测试按 Pro-C 2 的参数名选择外部输入，其他效果器可能需要专用配置。
+- `ctest --test-dir 'build/desktop' -R '^scene-switching$' --output-on-failure` 用模拟设备和本地测试插件核对多场景实例数量、参数恢复、切换回滚和设备确认记录。
 - `ctest --test-dir 'build/desktop' -R '^vst2-host$' --output-on-failure` 使用本地构建的 VST2 和 VST3 测试插件验证扫描、外壳子插件、音频处理、播放位置及场景状态。用 `& '.\build\desktop\vst_tests.exe' '完整的插件路径' --effect 'WLM Meter Stereo'` 可在独立进程中离线检查已安装的指定效果器。
 - `-Package` 输出到 `out`。校验文件为 `SHA256SUMS.txt`。源码包包含项目代码、配置、设计和测试，依赖在构建时恢复。
 - `-Driver` 会下载 WDK NuGet 包并编译内核组件，不会安装、签名、改证书或改启动项。

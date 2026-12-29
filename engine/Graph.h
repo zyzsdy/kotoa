@@ -21,6 +21,8 @@ struct Node {
     ChannelMode channelMode = ChannelMode::automatic;
 };
 
+void validateNode(const Node&);
+
 struct Wire {
     Id id, from, to;
     // post = post-fader, pre = pre-fader, raw = pre-FX, after:<instance> = mid-FX.
@@ -57,11 +59,12 @@ struct Endpoint {
     Block data;
     Ramp open;
     void begin(Kind kind, int frames, std::uint64_t tick) noexcept;
-    void finish(int frames, std::uint64_t tick, bool panic) noexcept;
+    std::array<float, 2> tail{};
+    void finish(int frames, std::uint64_t tick, bool panic, bool smooth) noexcept;
 };
 
 using Connect = std::function<std::shared_ptr<Endpoint>(const Id&, Kind)>;
-using Instantiate = std::function<std::unique_ptr<Effect>(Slot&, int, int)>;
+using Instantiate = std::function<std::shared_ptr<Effect>(Slot&, int, int)>;
 
 struct Parameters {
     std::atomic<float> db{0};
@@ -74,7 +77,7 @@ struct Parameters {
 };
 
 struct Processor {
-    std::unique_ptr<Effect> effect;
+    std::shared_ptr<Effect> effect;
     std::vector<Auxiliary> aux;
     std::atomic<bool> bypass{false};
     Ramp wet;
@@ -95,7 +98,7 @@ class Plan {
     double latency(const Id& node) const;
     int wireDelay(const Id& wire) const;
     bool structurallyEqual(const Graph& next) const;
-    void setControls(const Graph& next);
+    void setControls(const Graph& next, bool recall = false);
     void attachPorts() noexcept;
 
   private:
@@ -110,7 +113,8 @@ class Plan {
     std::unordered_map<Id, int> wireDelays;
     std::uint64_t nextTick = UINT64_MAX;
     void render(std::uint64_t clock, int frames, int progress, bool leaving, bool panic) noexcept;
-    void commit(std::uint64_t clock, int frames, bool panic) noexcept;
+    void commit(std::uint64_t clock, int frames, bool panic, bool smooth = false) noexcept;
+    void drain(std::uint64_t clock, int frames, bool panic) noexcept;
 };
 
 // One control thread publishes fully initialised plans. Exactly one render
@@ -121,6 +125,18 @@ class Engine {
     Engine(const Engine&) = delete;
     ~Engine(); // join the audio thread first
     Plan* publish(std::shared_ptr<Plan>);
+    // Only the control thread can wait. While the control thread transfers
+    // plug-in state, the callback services ports without entering the rack.
+    class Edit {
+      public:
+        explicit Edit(Engine&);
+        Edit(const Edit&) = delete;
+        ~Edit();
+        void replace(std::shared_ptr<Plan>);
+
+      private:
+        Engine& engine;
+    };
     void collect();
     void process(int frames) noexcept;
     std::atomic<bool> panic{false};
@@ -135,6 +151,9 @@ class Engine {
         Publication* retiredNext = nullptr;
     };
     void retire(Publication*) noexcept;
+    std::atomic_flag processing{};
+    bool replace = false;
+    bool interrupted = false;
     std::atomic<Publication*> pending{}, retired{};
     Publication* current = nullptr;
     Publication* old = nullptr;

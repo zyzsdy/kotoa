@@ -133,6 +133,16 @@ class Stock final : public Effect {
     }
 
     void setParams(const BuiltinParams& p) noexcept override { edits.publish(p); }
+    void recall(const BuiltinParams& p) noexcept override {
+        // Do not carry a previous channel's gate, ducking or filter history
+        // into another scene using the same processor.
+        held = 0;
+        envelope = 0;
+        amount = mode == gate ? 0.f : 1.f;
+        for (auto& channel : equalizer.channels) channel = {};
+        configure(p, 0);
+        setParams(p);
+    }
 
     void process(Block& io, int n, std::span<Auxiliary> aux) noexcept override {
         const auto& next = edits.read();

@@ -2,7 +2,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 
 namespace {
-int instances = 0, preparations = 0, loads = 0;
+int instances = 0, preparations = 0, loads = 0, snapshots = 0;
 // The same product as mock_vst2, with a different gain to detect format
 // substitution. Like some real effects, it starts with both buses disabled.
 class Gain final : public juce::AudioProcessor {
@@ -34,6 +34,7 @@ class Gain final : public juce::AudioProcessor {
     const juce::String getProgramName(int) override { return {}; }
     void changeProgramName(int, const juce::String&) override {}
     void getStateInformation(juce::MemoryBlock& block) override {
+        ++snapshots;
         const auto value = gain->get();
         block.replaceAll(&value, sizeof(value));
     }
@@ -61,6 +62,9 @@ extern "C" __declspec(dllexport) int instanceCount() {
 }
 extern "C" __declspec(dllexport) int prepareCount() {
     return preparations;
+}
+extern "C" __declspec(dllexport) int snapshotCount() {
+    return snapshots;
 }
 extern "C" __declspec(dllexport) int stateLoadCount() {
     return loads;

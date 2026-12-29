@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "Devices.h"
-#include "Plugins.h"
+#include "Racks.h"
 
 namespace kotoa {
 Graph parseScene(const Value& scene);
@@ -25,11 +25,7 @@ class Session {
   private:
     Value connectionState(bool panic) const;
     bool saveState(const Value& connections);
-    struct PreparedScene {
-        std::shared_ptr<Plan> plan;
-        bool visited = false;
-    };
-    PreparedScene& prepare(const Id& id, const Graph& graph, bool force);
+    Racks::Rack prepare(const Id& id, const Graph& graph, bool force);
     void sync(const Value& scene, bool force, int tx, const Id& copyFrom = {});
     void snapshot(int tx);
     void meters();
@@ -41,8 +37,9 @@ class Session {
     Plugins plugins;
     Engine engine;
     Devices devices;
-    std::map<Id, PreparedScene> scenes;
-    Plan* plan = nullptr;
+    Racks racks{plugins};
+    std::map<Id, Racks::Rack> scenes;
+    std::shared_ptr<Plan> plan;
     Value last;
     Id sceneId;
     std::atomic<float> cpu{};

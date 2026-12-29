@@ -19,6 +19,11 @@ struct Fixture {
         CHECK(result.size() == 1);
         description = result[0];
     }
+    int snapshots() {
+        auto get = module.getFunction<int()>("snapshotCount");
+        CHECK(get);
+        return get();
+    }
     std::array<int, 3> counts() {
         auto count = [&](const char* name) {
             auto get = module.getFunction<int()>(name);
@@ -102,6 +107,140 @@ struct Audio {
     }
 };
 
+void testPool(const File& root, const Value& scene, Fixture& vst2, Fixture& vst3) {
+    Plugins host(root, [](const Value&) {});
+    Racks pool(host);
+    auto graph = parseScene(scene);
+    auto& strip = graph.nodes[1];
+    auto retrieve = [](const Racks::Rack& rack, Slot slot) {
+        auto effect = Racks::bind(rack, slot);
+        CHECK(effect && slot.error.empty());
+        return effect;
+    };
+    auto a = pool.prepare("A", graph, {}, false);
+    Racks::recall(a);
+    auto first = retrieve(a, strip.slots[1]);
+    auto second = retrieve(a, strip.slots[2]);
+    auto& fx = dynamic_cast<Vst&>(*first);
+    auto* gain = fx.processor->getParameters()[0];
+    auto expect = [&](float value) {
+        Block input;
+        input[0].fill(1.f);
+        input[1].fill(1.f);
+        fx.process(input, 32, {});
+        CHECK(input[0][31] == value && input[1][31] == value);
+    };
+    expect(.25f);
+    // Editor closed at an intermediate setting, then edited back to the
+    // original before switching. The dormant state must win on restart.
+    gain->setValueNotifyingHost(.375f);
+    CHECK(fx.snapshot(host.stateFile("A", strip.slots[1])));
+    gain->setValueNotifyingHost(.25f);
+    Racks::capture(a);
+    CHECK(Racks::save(a));
+    auto reverted = pool.prepare("A", graph, {}, false);
+    Racks::recall(reverted);
+    expect(.25f);
+    const auto start2 = vst2.counts(), start3 = vst3.counts();
+    auto b = pool.prepare("fresh", graph, {}, false);
+    CHECK(first == retrieve(b, strip.slots[1]));
+    CHECK(second == retrieve(b, strip.slots[2]));
+    CHECK(retrieve(a, strip.slots[0]) == retrieve(b, strip.slots[0]));
+    Racks::recall(b);
+    expect(.5f); // A newly inserted plug-in gets factory settings.
+    gain->setValueNotifyingHost(.625f);
+    auto& modern = dynamic_cast<Vst&>(*second);
+    auto* modernGain = modern.processor->getParameters()[0];
+    modernGain->setValueNotifyingHost(.25f);
+    // Immediate switch: no intervening audio block for VST3 to flush its queue.
+    Racks::capture(b);
+    Racks::recall(a);
+    expect(.25f);
+    CHECK(modernGain->getValue() == .5f);
+    Racks::recall(b);
+    expect(.625f);
+    CHECK(modernGain->getValue() == .25f);
+    CHECK(vst2.counts() == start2 && vst3.counts() == start3);
+
+    // Simulate a vendor editor changing a value outside the parameter list.
+    const auto trim = vst2.module.getFunction<void(void*, float)>("setHiddenTrim");
+    CHECK(trim);
+    fx.markEdited(); // Opening a native editor invalidates the cached snapshot.
+    trim(fx.processor->getVSTClient()->getAEffectPtr(), .5f);
+    Racks::capture(b);
+    Racks::recall(a);
+    expect(.25f);
+    Racks::recall(b);
+    expect(.3125f);
+    CHECK(vst2.counts()[0] == start2[0] && vst2.counts()[1] == start2[1]);
+    CHECK(vst2.counts()[2] == start2[2] + 2);
+    Racks::recall(a);
+    CHECK(Racks::save(b)); // Persist the dormant scene while the same instances run A.
+    auto restored = pool.prepare("fresh", graph, {}, false);
+    Racks::recall(restored);
+    expect(.3125f);
+    CHECK(modernGain->getValue() == .25f);
+
+    // A damaged file must never make a new scene inherit the last sound.
+    for (int i : {1, 2}) {
+        const auto file = host.stateFile("broken", strip.slots[i]);
+        CHECK(file.replaceWithText("incomplete preset"));
+    }
+    auto damaged = pool.prepare("broken", graph, {}, false);
+    for (int i : {1, 2}) {
+        auto slot = strip.slots[i];
+        CHECK(!Racks::bind(damaged, slot) && slot.error == "插件状态文件无效或无法读取");
+    }
+    expect(.3125f);
+
+    // The second instance is necessary only when the two slots coexist.
+    auto duplicate = strip.slots[1];
+    duplicate.id = "extra";
+    strip.slots.insert(strip.slots.begin(), duplicate);
+    auto two = pool.prepare("A", graph, a, false);
+    CHECK(first == retrieve(two, strip.slots[2]));
+    CHECK(first != retrieve(two, duplicate));
+    auto renamed = graph;
+    renamed.nodes[1].slots[2].id = "other";
+    auto another = pool.prepare("another", renamed, {}, false);
+    CHECK(retrieve(another, duplicate) != retrieve(another, renamed.nodes[1].slots[2]));
+    CHECK(vst2.counts()[0] == start2[0] + 1 && vst2.counts()[1] == start2[1] + 1);
+    CHECK(vst3.counts() == start3);
+    std::weak_ptr<Effect> unused = retrieve(two, duplicate);
+    Racks::recall(two);
+    dynamic_cast<Vst&>(*retrieve(two, duplicate)).processor->getParameters()[0]->setValueNotifyingHost(.125f);
+    Racks::capture(two);
+    Racks::recall(another);
+    two.erase("v2");
+    another.erase("other");
+    CHECK(retrieve(two, duplicate) != retrieve(another, duplicate));
+    Racks::trim({{"now", another}, {"later", two}}, "now");
+    CHECK(unused.expired() && retrieve(two, duplicate) == first && retrieve(another, duplicate) == first);
+    expect(.5f);
+    Racks::recall(two);
+    expect(.125f);
+    Racks::recall(another);
+    expect(.5f);
+
+    // Format and bus incompatibilities must never borrow the live instance.
+    auto format = parseScene(scene);
+    auto& mixer = format.nodes[1];
+    mixer.slots = {strip.slots.back()};
+    auto& slot = mixer.slots.front();
+    mixer.channels = 1;
+    auto mono = pool.prepare("mono", format, {}, false);
+    mixer.channels = 2;
+    mixer.rate = 44100;
+    auto resampled = pool.prepare("resampled", format, {}, false);
+    CHECK(second != retrieve(mono, slot) && second != retrieve(resampled, slot));
+    CHECK(retrieve(mono, slot) != retrieve(resampled, slot));
+    CHECK(vst3.counts()[0] == start3[0] + 2);
+    mixer.rate = 48000;
+    slot.buses = {{1, 2}};
+    auto unsupported = pool.prepare("aux", format, {}, false);
+    CHECK(!Racks::bind(unsupported, slot) && !slot.error.empty());
+}
+
 void testConnections() {
     std::atomic<bool> panic{};
     Audio audio;
@@ -162,8 +301,11 @@ void run(const File& root, const File& vst2, const File& vst3) {
     CHECK(root.getChildFile("vst-paths.json").replaceWithText(json(paths)));
     CHECK(root.getChildFile("catalog.json").replaceWithText(json(catalog)));
     auto a = makeScene(root, catalog, "A", 1, .25f, .5f);
-    auto b = makeScene(root, catalog, "B", 2, .5f, .75f);
-    constexpr float leftA = .5f * .25f * .5f, rightB = -.25f * .5f * .75f;
+    auto b = makeScene(root, catalog, "B", 2, .875f, .375f);
+    testPool(root, a, old, modern);
+    // The mock VST3 has a 0.01 step. Recall the plug-in's actual value
+    // (0.38), even though the editor requested 0.375.
+    constexpr float leftA = .5f * .25f * .5f, rightB = -.25f * .875f * .38f;
     int ack = 0, errors = 0;
     const auto post = [&](const Value& m) {
         if (m["type"] == "ack") {
@@ -191,13 +333,22 @@ void run(const File& root, const File& vst2, const File& vst3) {
         Session session(root, post, false, true, audio.access());
         session.command(object({{"type", "ready"}}));
         const auto before2 = old.counts(), before3 = modern.counts();
-        sync(session, a);
         prepare(session, b);
-        const auto after2 = old.counts(), after3 = modern.counts();
-        for (int i = 0; i < 3; ++i) {
-            CHECK(after2[i] > before2[i]);
-            CHECK(after3[i] > before3[i]);
+        for (int i = 0; i < 100; ++i) {
+            auto other = a.clone();
+            put(other, "id", "extra-" + Text(i));
+            auto& slots = *other["nodes"][1]["slots"].getArray();
+            for (int j = 0; j < slots.size(); ++j)
+                put(slots.getReference(j), "id", "slot-" + Text(i) + "-" + Text(j));
+            prepare(session, other);
         }
+        sync(session, a);
+        const auto after2 = old.counts(), after3 = modern.counts();
+        for (int i = 0; i < 2; ++i) {
+            CHECK(after2[i] == before2[i] + 1);
+            CHECK(after3[i] == before3[i] + 1);
+        }
+        CHECK(after2[2] > before2[2] && after3[2] > before3[2]);
         CHECK(!audio.opens && ack == 1);
         resume(session);
         audio.expect(leftA);
@@ -213,6 +364,7 @@ void run(const File& root, const File& vst2, const File& vst3) {
             sync(session, b);
             audio.expect(rightB);
         }
+        const auto reads2 = old.snapshots(), reads3 = modern.snapshots();
         // Coalesced publications, live edits to stock parameters and
         // bypassing one insert must not replace either VST instance.
         for (int i = 0; i < 50; ++i) sync(session, i % 2 ? a : b);
@@ -229,6 +381,7 @@ void run(const File& root, const File& vst2, const File& vst3) {
         audio.expect(-.25f * .25f);
         CHECK(audio.opens == 4 && input == audio.in && output == audio.out);
         CHECK(old.counts() == after2 && modern.counts() == after3);
+        CHECK(old.snapshots() == reads2 && modern.snapshots() == reads3);
         CHECK(!errors && session.shutdown());
     }
     {
@@ -237,8 +390,8 @@ void run(const File& root, const File& vst2, const File& vst3) {
         Audio audio;
         Session session(root, post, false, true, audio.access());
         session.command(object({{"type", "ready"}}));
-        sync(session, a);
         prepare(session, b);
+        sync(session, a);
         audio.expect(leftA);
         sync(session, b);
         audio.expect(rightB);
@@ -280,6 +433,16 @@ void run(const File& root, const File& vst2, const File& vst3) {
         sync(session, a);
         session.command(object({{"type", "panic"}, {"value", false}}));
         resume(session);
+        // A plug-in can silently refuse a valid state. Reject the switch,
+        // keep A's live ports, restore affected processors, and allow retry.
+        auto ignore = old.module.getFunction<void()>("ignoreNextState");
+        CHECK(ignore);
+        auto refused = b.clone();
+        put(refused, "id", "fresh"); // Contains an opaque trim saved by testPool.
+        ignore();
+        session.command(object({{"type", "sync"}, {"scene", refused}, {"tx", 500}}));
+        CHECK(int(rejected["tx"]) == 500 && !session.muted());
+        audio.expect(leftA);
         auto copy = a.clone();
         auto saveAs = [&](const char* id) {
             put(copy, "id", id);

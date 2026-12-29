@@ -669,7 +669,7 @@ test('saved scenes prepare once, switch directly and retain separate parameters 
   await p.reload()
   await expect
     .poll(() => p.evaluate(() => window.calls.map((c) => c.type)))
-    .toEqual(['ready', 'sync', 'prepareScene'])
+    .toEqual(['ready', 'prepareScene', 'sync'])
   const knob = node(p, 'music').locator('[data-dial=pan]')
   await p.evaluate(() => {
     window.deferSync = true
