@@ -21,9 +21,17 @@ constexpr auto mainUri = L"https://kotoa.internal/index.html";
 constexpr auto miniUri = L"https://kotoa.internal/index.html?mini";
 constexpr auto trayEvent = WM_APP + 14;
 constexpr auto pickFolderEvent = WM_APP + 15;
+constexpr COLORREF frameOutline = RGB(96, 102, 112);
 
 int border(HWND hwnd) {
     return IsZoomed(hwnd) ? 0 : MulDiv(4, GetDpiForWindow(hwnd), 96);
+}
+
+bool applySystemFrame(HWND hwnd) {
+    constexpr auto corners = DWMWCP_ROUND;
+    return SUCCEEDED(
+               DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corners, sizeof(corners))) &&
+           SUCCEEDED(DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &frameOutline, sizeof(frameOutline)));
 }
 
 File pickDirectory(HWND owner, const File& initial) {
@@ -78,7 +86,7 @@ struct Desktop {
     File directory = File::getSpecialLocation(File::currentExecutableFile).getParentDirectory();
     Profile storage{smoke ? directory.getChildFile("validation") : dataFolder()};
     File profile = storage.current;
-    bool dark = true, dragRegions = false;
+    bool dark = true, dragRegions = false, systemFrame = false;
     Text locale =
         Text(juce::SystemStats::getDisplayLanguage()).upToFirstOccurrenceOf("-", false, true).toLowerCase();
 
@@ -188,8 +196,15 @@ struct Desktop {
                 RECT rect{};
                 GetClientRect(hwnd, &rect);
                 HDC dc = reinterpret_cast<HDC>(wp);
+                const auto brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+                if (!app->systemFrame && !IsZoomed(hwnd)) {
+                    const int stroke = MulDiv(1, GetDpiForWindow(hwnd), 96);
+                    SetDCBrushColor(dc, frameOutline);
+                    FillRect(dc, &rect, brush);
+                    InflateRect(&rect, -stroke, -stroke);
+                }
                 SetDCBrushColor(dc, app->dark ? RGB(21, 25, 33) : RGB(248, 250, 253));
-                FillRect(dc, &rect, (HBRUSH)GetStockObject(DC_BRUSH));
+                FillRect(dc, &rect, brush);
                 return 1;
             }
             break;
@@ -216,6 +231,8 @@ struct Desktop {
             if (!isMini && wp == SIZE_MINIMIZED && app->barVisible && app->trayAdded)
                 ShowWindow(hwnd, SW_HIDE);
             surface.resize();
+            // Repaint the exposed resize margin, including the new edges after shrinking.
+            if (!isMini && wp != SIZE_MINIMIZED) InvalidateRect(hwnd, nullptr, TRUE);
             return 0;
         case WM_MOVE:
             if (surface.controller) surface.controller->NotifyParentWindowPositionChanged();
@@ -656,12 +673,13 @@ struct Desktop {
         RECT r{0, 0, MulDiv(smoke ? 1440 : 1280, dpi, 96), MulDiv(smoke ? 900 : 800, dpi, 96)};
         InflateRect(&r, MulDiv(4, dpi, 96), MulDiv(4, dpi, 96));
         const int w = r.right - r.left, h = r.bottom - r.top;
-        main.hwnd = CreateWindowExW(0, L"KotoaWorkspace", L"Kotoa", WS_OVERLAPPEDWINDOW,
+        main.hwnd = CreateWindowExW(0, L"KotoaWorkspace", L"Kotoa", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
                                     (work.right + work.left - w) / 2, (work.top + work.bottom - h) / 2, w, h,
                                     nullptr, nullptr, instance, this);
         if (!main.hwnd) return false;
         BOOL frameDark = TRUE;
         DwmSetWindowAttribute(main.hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &frameDark, sizeof(frameDark));
+        systemFrame = applySystemFrame(main.hwnd);
         tray.cbSize = sizeof(tray);
         tray.hWnd = main.hwnd;
         tray.uID = 1;
