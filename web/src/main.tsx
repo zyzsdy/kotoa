@@ -27,6 +27,7 @@ import './canvas.css'
 import './panels.css'
 import './live.css'
 import './preferences.css'
+import { iconHint, Tooltip } from './Tooltip'
 import { GlobalSettings } from './GlobalSettings'
 import { usePreferences } from './preferences'
 import { mini, native, send } from './bridge'
@@ -69,7 +70,7 @@ function EngineHealth() {
         (h.clip || h.cpu >= 95 ? 'bad' : h.drops || h.cpu >= 80 || s.latencyChanged || s.safe ? 'warn' : '')
       }
       onClick={(e) => menu({ kind: 'health' }, e.currentTarget)}
-      title={tr('引擎诊断与设备 · 路径延迟不含设备缓冲')}
+      data-hint={tr('引擎诊断与设备 · 路径延迟不含设备缓冲')}
     >
       {native ? <i className="led" /> : <Activity size={14} />}
       <b>{!native ? tr('离线预览') : s.safe ? tr('安全模式') : '48 kHz'}</b>
@@ -110,7 +111,7 @@ function Header() {
       <button
         className="scene"
         onClick={(e) => menu({ kind: 'scenes' }, e.currentTarget)}
-        title={nameOf(s.scene)}
+        data-hint={nameOf(s.scene)}
       >
         <i className="led" />
         <span>{nameOf(s.scene)}</span>
@@ -127,7 +128,7 @@ function Header() {
           {tr('直播控台')}
         </button>
         <button
-          title={tr('弹出置顶悬浮条')}
+          {...iconHint(tr('弹出置顶悬浮条'))}
           onClick={() => (native ? send('mini') : notify(tr('置顶悬浮条需要 Windows 客户端')))}
         >
           <PanelRightOpen size={15} />
@@ -140,12 +141,12 @@ function Header() {
               className="primary"
               disabled={locked(s)}
               onClick={(e) => menu({ kind: 'add' }, e.currentTarget)}
-              title={tr('添加节点')}
+              data-hint={tr('添加节点')}
             >
               <Plus size={16} />
               {tr('添加节点')}
             </button>
-            <button disabled={locked(s)} onClick={organize} title={tr('一键整理')}>
+            <button disabled={locked(s)} onClick={organize} {...iconHint(tr('一键整理'))}>
               <AlignCenterHorizontal size={17} />
             </button>
           </>
@@ -153,7 +154,7 @@ function Header() {
         <button
           aria-pressed={locked(s)}
           className={locked(s) ? 'locked' : ''}
-          title={locked(s) ? tr('路由已锁定') : tr('锁定路由')}
+          {...iconHint(locked(s) ? tr('路由已锁定') : tr('锁定路由'))}
           onClick={() =>
             s.liveView
               ? notify(tr('直播控台自动锁定路由，请切回路由画布编辑'))
@@ -164,10 +165,14 @@ function Header() {
         </button>
         {!s.liveView && (
           <div className="undo-pair">
-            <button disabled={!canUndo()} onClick={() => historyStep()} title={tr('撤销 (Ctrl+Z)')}>
+            <button disabled={!canUndo()} onClick={() => historyStep()} {...iconHint(tr('撤销 (Ctrl+Z)'))}>
               <Undo2 size={16} />
             </button>
-            <button disabled={!canUndo(true)} onClick={() => historyStep(true)} title={tr('重做 (Ctrl+Y)')}>
+            <button
+              disabled={!canUndo(true)}
+              onClick={() => historyStep(true)}
+              {...iconHint(tr('重做 (Ctrl+Y)'))}
+            >
               <Redo2 size={16} />
             </button>
           </div>
@@ -176,8 +181,7 @@ function Header() {
       <span className="spacer" />
       <button
         className="global-trigger icon"
-        title={tr('全局设置')}
-        aria-label={tr('全局设置')}
+        {...iconHint(tr('全局设置'))}
         onClick={() => patch({ global: 'general', menu: undefined })}
       >
         <Settings2 size={18} />
@@ -188,16 +192,16 @@ function Header() {
       </button>
       {native && (
         <div className="window-buttons">
-          <button title={tr('最小化')} onClick={() => send('window', { action: 'minimize' })}>
+          <button {...iconHint(tr('最小化'))} onClick={() => send('window', { action: 'minimize' })}>
             <Minus />
           </button>
           <button
-            title={s.maximized ? tr('还原') : tr('最大化')}
+            {...iconHint(s.maximized ? tr('还原') : tr('最大化'))}
             onClick={() => send('window', { action: 'maximize' })}
           >
             {s.maximized ? <Copy /> : <Square />}
           </button>
-          <button title={tr('关闭')} onClick={() => send('window', { action: 'close' })}>
+          <button {...iconHint(tr('关闭'))} onClick={() => send('window', { action: 'close' })}>
             <X />
           </button>
         </div>
@@ -215,7 +219,7 @@ function Footer() {
     <footer>
       <button
         onClick={(e) => menu({ kind: 'connections' }, e.currentTarget)}
-        title={tr('音频连接与虚拟后端')}
+        data-hint={tr('音频连接与虚拟后端')}
       >
         <span className={'driver-light ' + (installed ? 'online' : '')} />
         {backendNames[s.scene.backend]}
@@ -286,7 +290,12 @@ function App() {
 }
 function Workspace() {
   usePreferences()
-  return mini ? <MiniBar /> : <App />
+  return (
+    <>
+      {mini ? <MiniBar /> : <App />}
+      <Tooltip />
+    </>
+  )
 }
 start()
 createRoot(document.getElementById('root')!).render(<Workspace />)

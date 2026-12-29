@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import { native, send } from './bridge'
 import { hostText, tr } from './i18n'
+import { iconHint } from './Tooltip'
 import { setPreference, usePreferences, type Language } from './preferences'
 import { patch, useStudio, notify } from './studio'
 
@@ -123,7 +124,7 @@ function Plugins() {
             <button
               disabled={disabled}
               className="icon remove"
-              title={tr('移除目录')}
+              data-hint={tr('移除目录')}
               aria-label={tr('移除目录 {0}', path)}
               onClick={() => send('removeFolder', { index })}
             >
@@ -304,7 +305,7 @@ export function GlobalSettings() {
         <div className="pref-body">
           {s.global === 'general' ? <General /> : s.global === 'plugins' ? <Plugins /> : <About />}
         </div>
-        <button title={tr('关闭设置')} className="icon close-settings" onClick={dismiss}>
+        <button {...iconHint(tr('关闭设置'))} className="icon close-settings" onClick={dismiss}>
           <X size={18} />
         </button>
       </div>

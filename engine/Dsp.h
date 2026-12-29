@@ -85,6 +85,9 @@ class Converter {
     static constexpr int taps = 64;
     static constexpr int delay = taps / 2 + 2;
     Converter(int from, int to);
+    void reset() noexcept {
+        if (bank) history = {};
+    }
     void add(const Block& in, int inFrames, Block& out, int outFrames, int channels,
              std::uint64_t clock) noexcept;
 
@@ -113,11 +116,17 @@ class DelayLine {
         index = 0;
     }
     int frames() const noexcept { return int(line.size()); }
+    // Discard the previous timeline in constant time, even for a long delay.
+    void reset() noexcept { stale = frames(); }
     void apply(Block& block, int count) noexcept {
         if (line.empty()) return;
         for (int i = 0; i < count; ++i) {
             std::swap(block[0][i], line[index][0]);
             std::swap(block[1][i], line[index][1]);
+            if (stale) {
+                --stale;
+                block[0][i] = block[1][i] = 0;
+            }
             if (++index == line.size()) index = 0;
         }
     }
@@ -125,6 +134,7 @@ class DelayLine {
   private:
     std::vector<std::array<float, 2>> line;
     std::size_t index = 0;
+    int stale = 0;
 };
 
 // Scene units are dB, Hz and milliseconds. Only fields listed for the

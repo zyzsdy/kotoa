@@ -1,4 +1,5 @@
 import { tr, hostText } from './i18n'
+import { iconHint } from './Tooltip'
 import { useEffect, useRef, type CSSProperties } from 'react'
 import {
   AudioLines,
@@ -19,6 +20,7 @@ import { native, send, subscribeMeters } from './bridge'
 import { channelModes, modeDescription, modeName } from './builtins'
 import {
   adjust,
+  close,
   confirmAction,
   focus,
   locked,
@@ -83,7 +85,7 @@ export function Name({ node: n }: { node: Track }) {
   return (
     <strong
       className="node-name"
-      title={nameOf(n) + tr(' · 双击重命名')}
+      data-hint={nameOf(n) + tr(' · 双击重命名')}
       onDoubleClick={(e) => {
         e.stopPropagation()
         rename(n)
@@ -103,7 +105,7 @@ export function Pin({ node: n, full = false }: { node: Track; full?: boolean }) 
     <button
       className={'pin ' + (active ? 'on' : '')}
       aria-label={active ? tr('取消固定') : tr('固定至直播控台')}
-      title={active ? tr('从直播控台取消固定') : tr('固定至直播控台')}
+      data-hint={active ? tr('从直播控台取消固定') : tr('固定至直播控台')}
       aria-pressed={active}
       disabled={locked(read())}
       onClick={() => updateNode(n.id, { pinned: !active })}
@@ -207,7 +209,9 @@ export function Meter({
       }
       ref={el}
       aria-label={nameOf(node) + tr(' 电平，点击清除削波')}
-      title={(split ? tr('上方为左声道，下方为右声道') + '\n' : '') + tr('峰值保持 1.2 秒 · 点击清除削波')}
+      data-hint={
+        (split ? tr('上方为左声道，下方为右声道') + '\n' : '') + tr('峰值保持 1.2 秒 · 点击清除削波')
+      }
       onClick={() => send('clearClip', { id: node.id })}
     >
       {Array.from({ length: count }, (_, i) => (
@@ -275,7 +279,9 @@ export function Fader({
       aria-valuemax={12}
       aria-valuenow={n.db}
       aria-valuetext={dbText(n.db)}
-      title={tr('双击归零 · 滚轮调节 · Shift 0.2 dB · Ctrl 0.05 dB')}
+      data-hint={tr('输出增益')}
+      data-hint-value={dbText(n.db)}
+      data-hint-detail={tr('双击归零 · 滚轮调节 · Shift 0.2 dB · Ctrl 0.05 dB')}
       className={'fader ' + (horizontal ? 'horizontal ' : '') + (large ? 'large' : '')}
       style={{ '--gain': fromDb(n.db) * 100 + '%' } as CSSProperties}
       onPointerDown={(e) => {
@@ -351,7 +357,9 @@ export function Gain({ node: n }: { node: Track }) {
   return (
     <button
       className="db"
-      title={tr('输出增益') + ' · ' + dbText(n.db) + ' · ' + tr('双击归零')}
+      data-hint={tr('输出增益')}
+      data-hint-value={dbText(n.db)}
+      data-hint-detail={tr('双击归零')}
       onDoubleClick={() => adjust(n.id, 0)}
     >
       {n.bypass && !n.compact ? tr('直通') : dbText(n.db)}
@@ -360,7 +368,7 @@ export function Gain({ node: n }: { node: Track }) {
 }
 export function Format({ node: n }: { node: Track }) {
   return (
-    <button className="format" title={tr('在检查器设置音频格式')} onClick={() => select([n.id])}>
+    <button className="format" data-hint={tr('在检查器设置音频格式')} onClick={() => select([n.id])}>
       {rateText(n.rate)} · {layoutText(n.channels)}
       <ChevronDown size={10} />
     </button>
@@ -379,7 +387,7 @@ export function DeviceActions({ node: n }: { node: Track }) {
         <CircleDot size={12} />
         {s.trace === n.id ? tr('退出溯源') : tr('逆向溯源')}
       </button>
-      <span title={tr('引擎内路径延迟，不含设备缓冲')}>
+      <span data-hint={tr('引擎内路径延迟，不含设备缓冲')}>
         {delay !== undefined ? delay.toFixed(1) + ' ms' : '— ms'}
       </span>
     </div>
@@ -406,7 +414,7 @@ export function Resume({ device: d }: { device: Device }) {
   return (
     <button
       className="resume"
-      title={hostText(d.detail || '') || tr('只恢复此设备的所有引用')}
+      data-hint={hostText(d.detail || '') || tr('只恢复此设备的所有引用')}
       disabled={d.detail === '连接中'}
       onClick={start}
     >
@@ -428,33 +436,55 @@ function clientChannels(d?: Device) {
   if (d.channels) return Math.min(d.channels, 2)
 }
 export function DeviceChannels({ node: n, device: d }: { node: Track; device?: Device }) {
+  const labels = channelLabels(d)
+  return (
+    <div className="device-channels" role="group" aria-label={nameOf(n) + ' ' + tr('声道模式')}>
+      {channelModes.map((mode) => (
+        <button
+          key={mode}
+          data-mode={mode}
+          {...iconHint(modeDescription(mode))}
+          aria-pressed={n.channelMode === mode}
+          onClick={() => {
+            if (n.channelMode !== mode) updateNode(n.id, { channelMode: mode })
+          }}
+        >
+          {labels[mode]}
+        </button>
+      ))}
+    </div>
+  )
+}
+export function channelLabels(d?: Device) {
   const channels = clientChannels(d)
-  const labels = {
+  return {
     auto: modeName('auto') + (channels ? ' ' + channels + 'ch' : ''),
     sum: modeName('sum'),
     left: 'L→LR',
     right: 'R→LR',
   }
+}
+
+function ChannelPicker({ node: n, device }: { node: Track; device?: Device }) {
+  const m = useStudio().menu
+  const open = m?.kind === 'channels' && m.node === n.id
+  const value = channelLabels(device)[n.channelMode]
   return (
-    <div className="device-channels" role="group" aria-label={nameOf(n) + ' ' + tr('声道模式')}>
-      {channelModes.map((mode) => {
-        const title = modeDescription(mode)
-        return (
-          <button
-            key={mode}
-            data-mode={mode}
-            title={title}
-            aria-label={title}
-            aria-pressed={n.channelMode === mode}
-            onClick={() => {
-              if (n.channelMode !== mode) updateNode(n.id, { channelMode: mode })
-            }}
-          >
-            {labels[mode]}
-          </button>
-        )
-      })}
-    </div>
+    <button
+      className="channel-picker"
+      data-mode={n.channelMode}
+      data-hint={modeDescription(n.channelMode)}
+      aria-label={nameOf(n) + ' ' + tr('声道模式') + ' · ' + value}
+      aria-haspopup="menu"
+      aria-expanded={open}
+      aria-controls={open ? 'channel-options' : undefined}
+      onClick={(e) =>
+        open ? close() : menu({ kind: 'channels', node: n.id, trigger: e.currentTarget }, e.currentTarget)
+      }
+    >
+      {value}
+      <ChevronDown size={11} />
+    </button>
   )
 }
 
@@ -488,26 +518,26 @@ export function EndpointCard({ node: n }: { node: Track }) {
                 onClick={() => focus(list[(list.indexOf(n) + 1) % list.length].id)}
               >
                 <Link2 size={11} />
-                {tr('引用 ×')}
+                {isPhysical(n.device) ? '×' : tr('引用 ×')}
                 {list.length}
               </button>
             )}
+            {isPhysical(n.device) && <ChannelPicker node={n} device={d} />}
           </div>
-          <div className="sub" title={label}>
+          <div className="sub" data-hint={label}>
             {subtitle}
           </div>
         </div>
         {!source && status !== 'online' && (
           <button
             className="icon trace-icon"
-            title={s.trace === n.id ? tr('退出溯源') : tr('逆向溯源')}
+            {...iconHint(s.trace === n.id ? tr('退出溯源') : tr('逆向溯源'))}
             onClick={() => toggleTrace(n.id)}
           >
             <CircleDot size={16} />
           </button>
         )}
       </div>
-      {isPhysical(n.device) && <DeviceChannels node={n} device={d} />}
       {status === 'online' ? (
         <>
           <div className="device-level">
@@ -523,7 +553,7 @@ export function EndpointCard({ node: n }: { node: Track }) {
         </>
       ) : (
         <div className={'device-fault ' + status}>
-          <span title={hostText(d?.detail || '')}>
+          <span data-hint={hostText(d?.detail || '')}>
             {status === 'guarded'
               ? d?.detail?.includes('失败')
                 ? tr('打开失败')

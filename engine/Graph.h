@@ -47,10 +47,13 @@ struct Endpoint {
     virtual void read(Block&, int, std::uint64_t) noexcept {}
     virtual void write(const Block&, int) noexcept {}
     std::atomic<bool> ready{true};
+    // An old graph may still be fading out when another scene opens this
+    // device. Only graphs attached to this exact connection may use it.
+    std::atomic<std::uint64_t> connection{};
 
   private:
     friend class Plan;
-    std::uint64_t started = UINT64_MAX, committed = UINT64_MAX;
+    std::uint64_t started = UINT64_MAX, committed = UINT64_MAX, lastConnection = UINT64_MAX;
     Block data;
     Ramp open;
     void begin(Kind kind, int frames, std::uint64_t tick) noexcept;
@@ -93,6 +96,7 @@ class Plan {
     int wireDelay(const Id& wire) const;
     bool structurallyEqual(const Graph& next) const;
     void setControls(const Graph& next);
+    void attachPorts() noexcept;
 
   private:
     friend class Engine;
@@ -104,7 +108,7 @@ class Plan {
     std::unordered_map<Id, Stage*> nodeById;
     std::unordered_map<Id, Processor*> slotById;
     std::unordered_map<Id, int> wireDelays;
-    Plan* retiredNext = nullptr;
+    std::uint64_t nextTick = UINT64_MAX;
     void render(std::uint64_t clock, int frames, int progress, bool leaving, bool panic) noexcept;
     void commit(std::uint64_t clock, int frames, bool panic) noexcept;
 };
@@ -116,16 +120,24 @@ class Engine {
     Engine() = default;
     Engine(const Engine&) = delete;
     ~Engine(); // join the audio thread first
-    Plan* publish(std::unique_ptr<Plan>);
+    Plan* publish(std::shared_ptr<Plan>);
     void collect();
     void process(int frames) noexcept;
     std::atomic<bool> panic{false};
     std::atomic<std::uint64_t> rendered{0};
 
   private:
-    std::atomic<Plan*> pending{}, retired{};
-    Plan* current = nullptr;
-    Plan* old = nullptr;
+    // A cached plan can be pending again while its previous publication is
+    // still in the fade or retirement queue. Only the control thread ever
+    // creates/destroys a publication or changes a reference count.
+    struct Publication {
+        std::shared_ptr<Plan> plan;
+        Publication* retiredNext = nullptr;
+    };
+    void retire(Publication*) noexcept;
+    std::atomic<Publication*> pending{}, retired{};
+    Publication* current = nullptr;
+    Publication* old = nullptr;
     int progress = 0;
 };
 } // namespace kotoa

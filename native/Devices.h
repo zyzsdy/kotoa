@@ -90,21 +90,28 @@ class Port final : public Endpoint {
     void wasapi(std::stop_token stop, const HardwareInfo& device);
 };
 
-// Device discovery and opening are independent: enumeration never starts capture.
+// Keep endpoint discovery and opening separate so that preparing a scene
+// never starts capture. Integration tests can supply isolated devices.
+struct DeviceAccess {
+    std::function<std::vector<HardwareInfo>()> enumerate;
+    std::function<void(Port&, const HardwareInfo&)> open;
+};
+
 class Devices {
   public:
-    explicit Devices(std::atomic<bool>& p) : panic(p) {}
+    explicit Devices(std::atomic<bool>& p, DeviceAccess io = {}) : panic(p), access(std::move(io)) {}
     ~Devices();
     static std::vector<HardwareInfo> enumerate();
     std::shared_ptr<Port> bind(const Id& id, Kind kind);
-    void activate(const Graph& graph, Backend mode);
+    void activate(const Graph& graph, Backend mode, const Id& scene = {});
     void refresh();
     void resume(const Id& device);
     void hold(const Id& device);
     void holdAll();
     Value status() const;
     Value startupState() const;
-    void restore(const Value& previous);
+    bool restore(const Value& previous);
+    void forget(const Id& scene) { remembered.erase(scene); }
     unsigned errors() const;
     void stopAll();
     bool live = false;
@@ -112,6 +119,22 @@ class Devices {
 
   private:
     std::atomic<bool>& panic;
+    DeviceAccess access;
+    struct Binding {
+        Id endpoint;
+        DWORD pid;
+        uint64_t created;
+    };
+    struct Connections {
+        Backend mode;
+        std::map<Id, Binding> open;
+    };
+    Id activeScene;
+    std::map<Id, Connections> remembered;
+    Connections connections() const;
+    bool matches(const Id&, const Binding&, Backend) const;
+    void reopen(const Connections&);
+    void forgetDisconnected();
     std::vector<HardwareInfo> hardware;
     std::map<Id, std::shared_ptr<Port>> ports;
     std::array<std::shared_ptr<Port>, 8> virtuals{};

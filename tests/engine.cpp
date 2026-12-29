@@ -213,6 +213,53 @@ void testSharedAndFade() {
     CHECK(b.device("out").last[0][239] == 1.6f);
 }
 
+void testSceneRecall() {
+    struct Count final : Effect {
+        int calls = 0;
+        void process(Block&, int, std::span<Auxiliary>) noexcept override { ++calls; }
+    };
+    auto in = std::make_shared<Device>(), out = std::make_shared<Device>();
+    const auto connect = [&](const Id&, Kind kind) { return kind == Kind::source ? in : out; };
+    Graph g{{source("in"), {"mix", Kind::mixer, 48000, 2, "", 0, false, {{"fx", "eq"}}}, sink("out")},
+            {{"a", "in", "mix"}, {"b", "mix", "out"}}};
+    auto a = std::make_shared<Plan>(g, connect, [](Slot&, int, int) { return std::make_unique<Count>(); });
+    auto& count = static_cast<Count&>(*a->plugin("fx").effect);
+    g.nodes[1].mute = true;
+    auto b = std::make_shared<Plan>(g, connect);
+    Engine engine;
+    engine.publish(a);
+    engine.process(480);
+    engine.publish(b);
+    engine.publish(a);
+    engine.process(480);
+    CHECK(count.calls == 2 && in->reads == 2 && out->writes == 2);
+    CHECK(out->last[0][479] == in->l);
+
+    // A's fading output cannot write to a new connection opened for B.
+    ++out->connection;
+    b->attachPorts();
+    engine.publish(b);
+    engine.process(240);
+    CHECK(out->writes == 3 && out->last[0][0] == 0 && out->last[0][239] == 0);
+    engine.process(240);
+    a->attachPorts();
+    engine.publish(a);
+    engine.process(480);
+    CHECK(out->last[0][479] == in->l);
+
+    // Re-entering a dormant graph discards samples queued by its previous run.
+    DelayLine delay;
+    delay.prepare(300);
+    Block samples;
+    samples[0].fill(1.f);
+    delay.apply(samples, 480);
+    delay.reset();
+    samples.clear(480);
+    delay.apply(samples, 240);
+    delay.apply(samples, 240);
+    CHECK(std::all_of(samples[0].begin(), samples[0].begin() + 240, [](float x) { return x == 0; }));
+}
+
 void testHandoff() {
     Bench bench;
     const auto g = scenario();
@@ -239,6 +286,7 @@ int main() {
     testScene();
     testValidation();
     testSharedAndFade();
+    testSceneRecall();
     testHandoff();
     std::cout << assertions << " assertions passed\n";
 }

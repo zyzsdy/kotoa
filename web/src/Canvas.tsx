@@ -1,7 +1,8 @@
 import { tr } from './i18n'
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
+import { iconHint } from './Tooltip'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import { Focus, Maximize2, Minus, Plus, Radio, ScanLine, X } from 'lucide-react'
-import { bounds, align, cable, curve, magnet, midX, midY, output, size } from './geometry'
+import { bounds, align, cable, curve, magnet, midX, midY, output, size, slotPitch } from './geometry'
 import {
   nameOf,
   conversion,
@@ -33,13 +34,14 @@ import {
   useTemplate,
 } from './studio'
 import { EndpointCard, guardState, tint } from './Controls'
-import { Jacks, Mixer, type StartCable } from './Rack'
+import { ghostOffset, Jacks, Mixer, type SlotPreview, type StartCable } from './Rack'
 
 type View = Point & { z: number }
+type Reorder = { type: 'reorder'; node: Track; index: number; rect: DOMRect; preview?: SlotPreview }
 type Drag = { origin: Point; id: number } & (
-  | { type: 'pan'; view: View }
+  | { type: 'pan'; view: View; clearOnClick?: boolean }
+  | Reorder
   | { type: 'move'; base: Track; nodes: Track[]; dx: number; dy: number; gx?: number; gy?: number }
-  | { type: 'box'; end: Point; append: string[] }
   | {
       type: 'link'
       node: Track
@@ -50,12 +52,21 @@ type Drag = { origin: Point; id: number } & (
     }
 )
 const point = (e: { clientX: number; clientY: number }) => ({ x: e.clientX, y: e.clientY })
-const box = (a: Point, b: Point) => ({
-  left: Math.min(a.x, b.x),
-  top: Math.min(a.y, b.y),
-  width: Math.abs(b.x - a.x),
-  height: Math.abs(b.y - a.y),
-})
+
+// Hit-test the original list, independent of the rows sliding around the gap.
+function insertion(d: Reorder, p: Point, zoom: number) {
+  const { left, right, top, bottom } = d.rect
+  if (p.x < left - 14 || p.x > right + 14 || p.y < top - 12 || p.y > bottom + 12) return -1
+  const index = Math.floor(((p.y - top) / zoom + 1.5) / slotPitch)
+  return Math.min(d.node.slots.length - 1, Math.max(0, index))
+}
+
+function reordered(n: Track, from: number, over: number) {
+  const slots = [...n.slots]
+  const [moving] = slots.splice(from, 1)
+  slots.splice(over < 0 ? slots.length : over, 0, moving)
+  return slots
+}
 // Plain cables are painted first, so a crossing line cannot obscure the
 // interactive takeoff, sample-rate or sidechain badge of another send.
 function paintOrder(scene: Scene) {
@@ -89,6 +100,14 @@ function WirePath({ scene, w, dim, on }: { scene: Scene; w: Wire; dim: boolean; 
       : src && a.kind === 'mixer'
         ? conversion(a, b)
         : ''
+  const description =
+    nameOf(a) +
+    ' → ' +
+    nameOf(b) +
+    ' · ' +
+    tapName(a, w.tap) +
+    (w.plugin ? tr(' · 侧链') : '') +
+    (src ? ' · ' + conversion(a, b) : '')
   const open = (e: React.MouseEvent) => {
     e.stopPropagation()
     select([], w.id)
@@ -99,6 +118,7 @@ function WirePath({ scene, w, dim, on }: { scene: Scene; w: Wire; dim: boolean; 
     <g
       className={'cable ' + (dim ? 'dim ' : '') + (on ? 'glow ' : '') + (s.wire === w.id ? 'selected' : '')}
       data-wire={w.id}
+      {...iconHint(description)}
       style={tint(color)}
       onClick={open}
       onContextMenu={(e) => {
@@ -106,11 +126,6 @@ function WirePath({ scene, w, dim, on }: { scene: Scene; w: Wire; dim: boolean; 
         open(e)
       }}
     >
-      <title>
-        {nameOf(a)} → {nameOf(b)} · {tapName(a, w.tap)}
-        {w.plugin ? tr(' · 侧链') : ''}
-        {src ? ' · ' + conversion(a, b) : ''}
-      </title>
       <path className="wire-hit" d={route.d} />
       <path className="wire" d={route.d} strokeDasharray={w.plugin ? '6 4' : undefined} />
       {tag && (
@@ -168,7 +183,7 @@ function TraceBar({ scene, target }: { scene: Scene; target: string }) {
             .join(tr('、')) || tr('无')}
         </span>
       ) : (
-        <span title={tr('主路来源　') + routes}>
+        <span data-hint={tr('主路来源　') + routes}>
           <b>{tr('正在溯源「{0}」', dest ? nameOf(dest) : '')}</b> · {label}
           {dest?.returnDevice && (info.echo ? tr('　⚠ 连麦声音正流向会议麦克风') : tr('　✓ 未混入连麦回传'))}
         </span>
@@ -187,12 +202,17 @@ export function Canvas() {
   const [view, setView] = useState<View>({ x: 0, y: 0, z: 1 })
   const [drag, setDrag] = useState<Drag>()
   const interacting = useRef(false)
+  const manualView = useRef(false)
+  const ghost = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     interacting.current = !!drag
   }, [drag])
   const [space, setSpace] = useState(false)
   const [alt, setAlt] = useState(false)
   const [hover, setHover] = useState('')
+  const sort = drag?.type === 'reorder' && drag.node === nodeOf(s.scene, drag.node.id) ? drag : undefined
+  // Preview jacks and cables in the same order as the rack. Only pointerup
+  // may publish a new processing order to the audio engine or undo history.
   const scene: Scene =
     drag?.type === 'move'
       ? {
@@ -201,7 +221,14 @@ export function Canvas() {
             drag.nodes.some((a) => a.id === n.id) ? { ...n, x: n.x + drag.dx, y: n.y + drag.dy } : n,
           ),
         }
-      : s.scene
+      : sort?.preview
+        ? {
+            ...s.scene,
+            nodes: s.scene.nodes.map((n) =>
+              n === sort.node ? { ...n, slots: reordered(n, sort.index, sort.preview!.over) } : n,
+            ),
+          }
+        : s.scene
   const target = (alt && hover) || s.trace
   const highlight = target ? trace(scene, target, s.faults) : s.impact ? impact(scene, s.impact) : null
   const red = (drag?.type === 'link' && drag.loop) || s.bad
@@ -211,6 +238,7 @@ export function Canvas() {
     return { x: (p.x - r.x - view.x) / view.z, y: (p.y - r.y - view.y) / view.z }
   }
   const center = (zoom?: number, focus?: string) => {
+    manualView.current = zoom !== undefined
     const el = container.current!
     const nodes = read().scene.nodes
     const b = bounds(nodes)
@@ -225,7 +253,9 @@ export function Canvas() {
   useLayoutEffect(() => {
     const el = container.current!
     const observer = new ResizeObserver(() => {
-      if (!interacting.current) center()
+      // Selecting a second node closes the inspector. That width change
+      // must not undo a pan or move the target out from under the cursor.
+      if (!interacting.current && !manualView.current) center()
     })
     observer.observe(el)
     return () => observer.disconnect()
@@ -235,24 +265,36 @@ export function Canvas() {
   }, [s.fit])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      if (
+        e.type === 'keydown' &&
+        interacting.current &&
+        (e.key === 'Escape' ||
+          e.key === 'Delete' ||
+          e.key === 'Backspace' ||
+          (e.ctrlKey && ['z', 'y'].includes(e.key.toLowerCase())))
+      ) {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        if (e.key === 'Escape') setDrag(undefined)
+        return
+      }
       if ((e.target as Element)?.matches('input,select,textarea,[contenteditable]')) return
       if (e.code === 'Space' && !(e.target as Element)?.matches('button')) {
         e.preventDefault()
         setSpace(e.type === 'keydown')
       }
       if (e.key === 'Alt') setAlt(e.type === 'keydown')
-      if (e.key === 'Escape') setDrag(undefined)
     }
     const clear = () => {
       setSpace(false)
       setAlt(false)
       setDrag(undefined)
     }
-    window.addEventListener('keydown', key)
+    window.addEventListener('keydown', key, true)
     window.addEventListener('keyup', key)
     window.addEventListener('blur', clear)
     return () => {
-      window.removeEventListener('keydown', key)
+      window.removeEventListener('keydown', key, true)
       window.removeEventListener('keyup', key)
       window.removeEventListener('blur', clear)
     }
@@ -260,7 +302,8 @@ export function Canvas() {
   useEffect(() => {
     if (disabled) setDrag(undefined)
   }, [disabled])
-  const zoomAt = (ratio: number, client?: Point) => {
+  const zoomAt = useCallback((ratio: number, client?: Point) => {
+    manualView.current = true
     const r = container.current!.getBoundingClientRect()
     const x = client ? client.x - r.x : r.width / 2,
       y = client ? client.y - r.y : r.height / 2
@@ -268,7 +311,19 @@ export function Canvas() {
       const z = Math.max(0.5, Math.min(1.5, v.z * ratio))
       return { z, x: x - ((x - v.x) * z) / v.z, y: y - ((y - v.y) * z) / v.z }
     })
-  }
+  }, [])
+  useEffect(() => {
+    const canvas = container.current!
+    // Sliders consume their own wheel events first. Cancel the browser's
+    // Ctrl+wheel zoom only when the gesture reaches the canvas.
+    const wheel = (e: WheelEvent) => {
+      if (!e.ctrlKey) return
+      e.preventDefault()
+      if (!interacting.current && e.deltaY) zoomAt(Math.pow(1.0013, -e.deltaY), point(e))
+    }
+    canvas.addEventListener('wheel', wheel, { passive: false })
+    return () => canvas.removeEventListener('wheel', wheel)
+  }, [zoomAt])
   const capture = (e: PointerEvent) => {
     container.current!.setPointerCapture(e.pointerId)
     e.preventDefault()
@@ -288,10 +343,19 @@ export function Canvas() {
       setDrag({ type: 'pan', origin: point(e), id: e.pointerId, view })
       return
     }
+    const id = el.closest<HTMLElement>('[data-node]')?.dataset.node
+    const grip = el.closest('.drag-grip')
+    if (grip && id && !disabled) {
+      const node = nodeOf(scene, id)
+      const slot = grip.closest<HTMLElement>('[data-slot]')!.dataset.slot
+      const index = node.slots.findIndex((p) => p.id === slot)
+      const rect = grip.closest('.slot-list')!.getBoundingClientRect()
+      capture(e)
+      setDrag({ type: 'reorder', origin: point(e), id: e.pointerId, node, index, rect })
+      return
+    }
     if (el.closest('button,input,select,[role=slider],.cable,.empty-canvas,.trace-bar,.zoom')) return
     close()
-    const id = el.closest<HTMLElement>('[data-node]')?.dataset.node
-    const origin = project(point(e))
     if (id) {
       const append = e.ctrlKey || e.shiftKey
       const selected = append
@@ -306,7 +370,7 @@ export function Canvas() {
       el.setPointerCapture(e.pointerId)
       setDrag({
         type: 'move',
-        origin,
+        origin: project(point(e)),
         id: e.pointerId,
         base: nodeOf(scene, id),
         nodes: scene.nodes.filter((n) => selected.includes(n.id)),
@@ -315,29 +379,43 @@ export function Canvas() {
       })
     } else {
       capture(e)
-      const append = e.ctrlKey || e.shiftKey ? s.selected : []
-      select(append)
-      setDrag({ type: 'box', origin, id: e.pointerId, end: origin, append })
+      setDrag({
+        type: 'pan',
+        origin: point(e),
+        id: e.pointerId,
+        view,
+        clearOnClick: !e.ctrlKey && !e.shiftKey,
+      })
     }
   }
   const move = (e: PointerEvent) => {
     if (!drag || drag.id !== e.pointerId) return
-    const { origin } = drag,
-      p = project(point(e))
-    if (drag.type === 'pan')
-      setView({ ...view, x: drag.view.x + e.clientX - origin.x, y: drag.view.y + e.clientY - origin.y })
-    if (drag.type === 'box') {
-      const a = box(origin, p)
-      const hits = scene.nodes.filter(
-        (n) =>
-          n.x < a.left + a.width &&
-          n.x + size(n).w > a.left &&
-          n.y < a.top + a.height &&
-          n.y + size(n).h > a.top,
-      )
-      select([...new Set([...drag.append, ...hits.map((n) => n.id)])])
-      setDrag({ ...drag, end: p })
+    const { origin } = drag
+    if (drag.type === 'reorder') {
+      if (!sort) return setDrag(undefined)
+      const pointer = point(e)
+      if (!sort.preview && Math.hypot(pointer.x - origin.x, pointer.y - origin.y) < 3) return
+      const over = insertion(sort, pointer, view.z)
+      // Only recompute the rack and cable paths when the gap changes.
+      if (sort.preview?.over === over && ghost.current) {
+        ghost.current.style.transform = ghostOffset(pointer)
+        return
+      }
+      setDrag({ ...sort, preview: { pointer, over, slot: sort.node.slots[sort.index].id, element: ghost } })
+      return
     }
+    if (drag.type === 'pan') {
+      const dx = e.clientX - origin.x,
+        dy = e.clientY - origin.y
+      if (drag.clearOnClick) {
+        if (Math.hypot(dx, dy) < 3) return
+        setDrag({ ...drag, clearOnClick: false })
+      }
+      manualView.current = true
+      setView({ ...drag.view, x: drag.view.x + dx, y: drag.view.y + dy })
+      return
+    }
+    const p = project(point(e))
     if (drag.type === 'move') {
       const n = drag.base
       if (Math.hypot(p.x - origin.x, p.y - origin.y) < 3 && !drag.dx && !drag.dy) return
@@ -358,6 +436,15 @@ export function Canvas() {
   }
   const up = (e: PointerEvent) => {
     if (!drag || drag.id !== e.pointerId) return
+    if (drag.type === 'pan' && drag.clearOnClick) select([])
+    if (sort?.preview) {
+      const over = insertion(sort, point(e), view.z)
+      if (over >= 0 && over !== sort.index)
+        edit((next) => {
+          const n = nodeOf(next, sort.node.id)
+          n.slots = reordered(n, sort.index, over)
+        })
+    }
     if (drag.type === 'move' && (drag.dx || drag.dy)) {
       edit((next) =>
         drag.nodes.forEach((n) => Object.assign(nodeOf(next, n.id), { x: n.x + drag.dx, y: n.y + drag.dy })),
@@ -387,7 +474,7 @@ export function Canvas() {
       className={
         'canvas ' +
         (space || drag?.type === 'pan' ? 'panning ' : '') +
-        (drag?.type === 'link' ? 'wiring' : '')
+        (drag?.type === 'link' ? 'wiring' : sort?.preview ? 'sorting' : '')
       }
       style={background}
       ref={container}
@@ -395,9 +482,8 @@ export function Canvas() {
       onPointerMove={move}
       onPointerUp={up}
       onPointerCancel={() => setDrag(undefined)}
-      onWheel={(e) => {
-        if ((e.target as Element).closest('[role=slider]')) return
-        if (!drag) zoomAt(Math.pow(1.0013, -e.deltaY), point(e))
+      onLostPointerCapture={(e) => {
+        if (e.pointerId === drag?.id) setDrag(undefined)
       }}
       onContextMenu={(e) => {
         e.preventDefault()
@@ -465,7 +551,11 @@ export function Canvas() {
               onPointerLeave={() => setHover('')}
               style={{ ...tint(n.color), left: n.x, top: n.y, width: w, height: h }}
             >
-              {n.kind === 'mixer' ? <Mixer node={n} /> : <EndpointCard node={n} />}
+              {n.kind === 'mixer' ? (
+                <Mixer node={n} preview={sort?.node.id === n.id ? sort.preview : undefined} />
+              ) : (
+                <EndpointCard node={n} />
+              )}
               <Jacks node={n} start={start} />
             </div>
           )
@@ -476,7 +566,6 @@ export function Canvas() {
             {drag.gy !== undefined && <div className="guide y" style={{ top: drag.gy }} />}
           </>
         )}
-        {drag?.type === 'box' && <div className="selection-box" style={box(drag.origin, drag.end)} />}
         {drag?.type === 'link' && drag.loop && (
           <div className="cross" style={{ left: drag.end.x, top: drag.end.y }}>
             ×
@@ -486,16 +575,16 @@ export function Canvas() {
       {!scene.nodes.length && <Empty />}
       {(target || s.impact) && <TraceBar scene={scene} target={target} />}
       <div className="zoom">
-        <button title={tr('缩小')} onClick={() => zoomAt(1 / 1.15)}>
+        <button {...iconHint(tr('缩小'))} onClick={() => zoomAt(1 / 1.15)}>
           <Minus size={13} />
         </button>
-        <button title={tr('重置为 100%')} onClick={() => center(1)}>
+        <button data-hint={tr('重置为 100%')} onClick={() => center(1)}>
           {Math.round(view.z * 100)}%
         </button>
-        <button title={tr('放大')} onClick={() => zoomAt(1.15)}>
+        <button {...iconHint(tr('放大'))} onClick={() => zoomAt(1.15)}>
           <Plus size={13} />
         </button>
-        <button title={tr('适应画布')} onClick={() => fit()}>
+        <button {...iconHint(tr('适应画布'))} onClick={() => fit()}>
           {view.z === 1 ? <Focus size={14} /> : <Maximize2 size={13} />}
         </button>
       </div>

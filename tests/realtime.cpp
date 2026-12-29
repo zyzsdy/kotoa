@@ -108,12 +108,18 @@ int main() {
          {"e", "sum", "out"}}};
     Engine engine;
     Plan* plan = nullptr;
+    const auto first = std::make_shared<Plan>(graph, connect);
+    graph.wires[2].tap = "after:gate";
+    const auto second = std::make_shared<Plan>(graph, connect);
     constexpr unsigned loops = 12000;
     const auto start = std::chrono::steady_clock::now();
     for (unsigned i = 0; i < loops; ++i) {
-        if (!(i % 75)) {
+        if (i < loops / 2 && !(i % 75)) {
             graph.wires[2].tap = (i % 150) ? "after:gate" : "pre";
             plan = engine.publish(std::make_unique<Plan>(graph, connect));
+        } else if (i >= loops / 2 && !(i % 3)) {
+            plan = engine.publish(i % 6 ? first : second);
+            if (i % 5 == 0) plan = engine.publish(i % 6 ? second : first);
         }
         plan->params("a").mute = (i % 100) < 9;
         plan->params("b").db = -float(i % 20);

@@ -31,6 +31,7 @@ type Popup =
   | { kind: 'add' | 'scenes' | 'health' | 'connections' }
   | { kind: 'context'; node: string; slot?: string }
   | { kind: 'plugins'; node: string; replace?: string }
+  | { kind: 'channels'; node: string; trigger: HTMLButtonElement }
   | { kind: 'wire'; id: string }
   | { kind: 'aux'; wire: Wire }
   | { kind: 'settings'; node: string; slot: string }
@@ -243,10 +244,9 @@ function save(scene: Scene, remove?: string) {
   }
   const deleted = remove && state.scenes.find((item) => item.id === remove)
   patch({ scenes })
-  if (deleted && deleted.nodes.some((n) => n.slots.some((slot) => slot.type.startsWith('vst:'))))
-    send('deleteStates', { scene: deleted })
+  if (deleted) send('deleteStates', { scene: deleted })
 }
-function publish(scene: Scene, remove?: string) {
+function publish(scene: Scene, remove?: string, copyFrom?: string) {
   const tx = ++revision
   if (!native) {
     accepted = scene
@@ -255,9 +255,9 @@ function publish(scene: Scene, remove?: string) {
   }
   if (remove) deletions.set(tx, remove)
   inFlight.set(tx, scene)
-  send('sync', { tx, scene })
+  send('sync', { tx, scene, ...(copyFrom && { copyFrom }) })
 }
-function apply(scene: Scene, remove?: string) {
+function apply(scene: Scene, remove?: string, copyFrom?: string) {
   const validNode = (id: string) => scene.nodes.some((n) => n.id === id)
   patch({
     scene,
@@ -268,7 +268,7 @@ function apply(scene: Scene, remove?: string) {
     revision: revision + 1,
     impact: scene.nodes.some((n) => n.slots.some((p) => p.id === state.impact)) ? state.impact : '',
   })
-  publish(scene, remove)
+  publish(scene, remove, copyFrom)
 }
 // A compatibility action restores only the format. The user may already
 // have changed a fader or a mute after seeing the warning.
@@ -441,35 +441,27 @@ export function organize() {
 }
 
 export function switchTo(scene: Scene, copyStates = false, remove?: string) {
-  const change = () => {
-    if (copyStates) send('copyStates', { id: scene.id })
-    past.length = future.length = 0
-    patch({
-      selected: [],
-      wire: '',
-      trace: '',
-      hovered: '',
-      impact: '',
-      menu: undefined,
-      faults: {},
-      latency: {},
-      samples: {},
-      alignMain: {},
-      wireDelay: {},
-      latencyChanged: false,
-      editors: [],
-    })
-    apply(scene, remove)
-    fit()
-  }
-  if (!remove && (native || locked(state)))
-    confirmAction(
-      tr('切换场景？'),
-      tr('当前输出将切换到「{0}」。新接入设备保留安全静音。', nameOf(scene)),
-      tr('切换场景'),
-      change,
-    )
-  else change()
+  // The dropdown contains the last acknowledged scenes. A fast round trip
+  // must include a fader/parameter edit still queued on the host.
+  for (const pending of inFlight.values()) if (pending.id === scene.id) scene = pending
+  past.length = future.length = 0
+  patch({
+    selected: [],
+    wire: '',
+    trace: '',
+    hovered: '',
+    impact: '',
+    menu: undefined,
+    faults: {},
+    latency: {},
+    samples: {},
+    alignMain: {},
+    wireDelay: {},
+    latencyChanged: false,
+    editors: [],
+  })
+  apply(scene, remove, copyStates ? state.scene.id : undefined)
+  fit()
 }
 export function deleteScene(scene: Scene) {
   if (!writable || storageError || inFlight.size) return notify(tr('场景尚未安全保存，无法删除'), true)
@@ -612,7 +604,10 @@ function receive(msg: HostMessage) {
         lastAccepted = msg.tx
         const remove = deletions.get(msg.tx)
         deletions.delete(msg.tx)
-        if (accepted.id !== scene.id || msg.tx === revision || remove) save(scene, remove)
+        // Coalesce consecutive edits, but always save the final settings
+        // of a scene before acknowledging a switch to a different one.
+        if (accepted.id !== scene.id || inFlight.get(msg.tx + 1)?.id !== scene.id || remove)
+          save(scene, remove)
         accepted = scene
       }
       if (msg.tx === revision || (!msg.tx && !inFlight.size)) {
@@ -682,7 +677,14 @@ export function start() {
   if (mini) send('miniReady')
   else {
     send('ready')
-    if (!waitingForDefaults) publish(state.scene)
+    if (!waitingForDefaults) {
+      publish(state.scene)
+      // The active scene starts first. Prepare each saved rack exactly once
+      // without activating its routes or opening any of its devices.
+      if (native)
+        for (const scene of state.scenes.slice(1))
+          if (scene.nodes.some((n) => n.slots.length)) send('prepareScene', { scene })
+    }
     if (storageError) notify(hostText(storageError), true)
     else if (warning) notify(hostText(warning), !warning.startsWith('已备份旧场景'))
   }

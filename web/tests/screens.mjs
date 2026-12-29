@@ -30,7 +30,7 @@ try {
   ]) {
     await page.setViewportSize({ width, height })
     await shot('canvas-' + width)
-    await page.getByTitle('音频连接与虚拟后端').click()
+    await page.locator('footer button[data-hint="音频连接与虚拟后端"]').click()
     await shot('connections-' + width)
     const extra = await page
       .locator('.popover.connections')
@@ -40,7 +40,7 @@ try {
       process.exitCode = 1
     }
     await page.keyboard.press('Escape')
-    await page.getByTitle('添加节点', { exact: true }).click()
+    await page.getByRole('button', { name: '添加节点', exact: true }).click()
     await page.getByText('虚拟 / OBS', { exact: true }).click()
     await shot('outputs-' + width)
     await page.keyboard.press('Escape')

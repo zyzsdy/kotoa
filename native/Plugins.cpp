@@ -555,12 +555,20 @@ void Plugins::deleteStates(const Id& scene, const Graph& graph) {
         }
     if (failed) error(send, Text::fromUTF8("场景已删除，部分插件状态文件未能移除"));
 }
-void Plugins::copyStates(const Id& from, const Id& to, const Graph& graph) {
+bool Plugins::copyStates(const Id& from, const Id& to, const Graph& graph) {
+    std::vector<File> copied;
     for (const auto& n : graph.nodes)
         for (const auto& slot : n.slots) {
+            if (!slot.type.starts_with("vst:")) continue;
             const auto source = stateFile(from, slot);
-            if (source.existsAsFile()) source.copyFileTo(stateFile(to, slot));
+            const auto target = stateFile(to, slot);
+            if (target.exists() || (source.exists() && !source.copyFileTo(target))) {
+                for (const auto& file : copied) file.deleteFile();
+                return false;
+            }
+            if (source.existsAsFile()) copied.push_back(target);
         }
+    return true;
 }
 std::unique_ptr<Effect> Plugins::create(Slot& slot, int rate, int channels, const Id& scene) {
     if (!slot.type.starts_with("vst:")) return builtin(slot, rate, channels);

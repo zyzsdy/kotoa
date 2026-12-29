@@ -101,9 +101,9 @@ Graph parseScene(const Value& scene) {
     return graph;
 }
 
-Session::Session(File root, Send send, bool safeMode, bool connect)
+Session::Session(File root, Send send, bool safeMode, bool connect, DeviceAccess io)
     : post(std::move(send)), connectionFile(root.getChildFile("connections.json")),
-      autoConnect(connect && !safeMode), plugins(root, post, safeMode), devices(engine.panic),
+      autoConnect(connect && !safeMode), plugins(root, post, safeMode), devices(engine.panic, std::move(io)),
       audio([this](std::stop_token stop) { process(stop); }) {}
 Value Session::connectionState(bool panic) const {
     if (!autoConnect || !plan) return {};
@@ -113,8 +113,10 @@ Value Session::connectionState(bool panic) const {
     return state;
 }
 bool Session::saveState(const Value& connections) {
-    const bool saved = connections.isVoid() || connectionFile.replaceWithText(json(connections));
-    return plugins.save(plan, sceneId) && saved;
+    bool saved = connections.isVoid() || connectionFile.replaceWithText(json(connections));
+    for (const auto& [id, scene] : scenes)
+        if (scene.visited && !plugins.save(scene.plan.get(), id)) saved = false;
+    return saved;
 }
 bool Session::flush() {
     return saveState(connectionState(muted()));
@@ -162,7 +164,25 @@ void Session::process(std::stop_token stop) {
     }
 }
 
-void Session::sync(const Value& scene, bool force, int tx) {
+Session::PreparedScene& Session::prepare(const Id& id, const Graph& graph, bool force) {
+    // Slot IDs survive "Save as". A VST's opaque state and DSP history belong
+    // to a scene, even when another scene has exactly the same topology.
+    if (auto it = scenes.find(id); it != scenes.end()) {
+        auto& cached = it->second;
+        if (!force && cached.plan->structurallyEqual(graph)) {
+            cached.plan->setControls(graph);
+            return cached;
+        }
+        if (cached.visited && !plugins.save(cached.plan.get(), id))
+            error(post, Text::fromUTF8("部分插件状态无法保存，请检查用户目录"));
+    }
+    auto next = std::make_shared<Plan>(
+        graph, [&](const Id& key, Kind kind) { return devices.bind(key, kind); },
+        [&](Slot& slot, int rate, int channels) { return plugins.create(slot, rate, channels, id); });
+    return scenes.insert_or_assign(id, PreparedScene{std::move(next)}).first->second;
+}
+
+void Session::sync(const Value& scene, bool force, int tx, const Id& copyFrom) {
     const auto graph = parseScene(scene);
     auto mode = Backend::native; // 0.1 scenes referenced the unsigned driver directly.
     if (scene["backend"] == "cable")
@@ -172,33 +192,32 @@ void Session::sync(const Value& scene, bool force, int tx) {
     else if (!scene["backend"].isVoid() && scene["backend"] != "native")
         throw GraphError("未知的虚拟音频后端");
     const auto id = str(scene["id"]);
-    const bool changingScene = id != sceneId;
-    if (plan && !force && !changingScene && mode == devices.backend && plan->structurallyEqual(graph)) {
-        plan->setControls(graph);
-    } else {
-        plugins.save(plan, sceneId);
-        auto next = std::make_unique<Plan>(
-            graph, [&](const Id& key, Kind kind) { return devices.bind(key, kind); },
-            [&](Slot& slot, int rate, int channels) { return plugins.create(slot, rate, channels, id); });
-        plugins.closeAll();
-        if (changingScene && devices.live) devices.stopAll();
-        devices.activate(graph, mode);
+    // Copy and activate in the same transaction. A failed state write must
+    // not replace the current mix with default VST settings.
+    if (!copyFrom.empty() &&
+        (copyFrom != sceneId || !plan || scenes.contains(id) || !plan->structurallyEqual(graph) ||
+         !plugins.save(plan, sceneId) || !plugins.copyStates(sceneId, id, graph)))
+        throw GraphError("无法复制插件状态，已保留原场景");
+    auto& next = prepare(id, graph, force);
+    if (plan != next.plan.get() || mode != devices.backend) {
         const bool starting = plan == nullptr;
-        plan = engine.publish(std::move(next));
-        sceneId = id;
-        if (starting && autoConnect) {
+        plugins.closeAll();
+        if (!autoConnect && sceneId != id && devices.live) devices.stopAll();
+        devices.activate(graph, mode, autoConnect ? id : Id{});
+        if (starting && autoConnect && connectionFile.existsAsFile()) {
             const auto previous = juce::JSON::parse(connectionFile);
-            if (connectionFile.existsAsFile() && !previous["open"].isArray())
-                error(post, Text::fromUTF8("设备连接记录损坏，请逐路确认"));
-            else if (!connectionFile.existsAsFile() ||
-                     (previous.isObject() && str(previous["scene"]) == id)) {
-                if (bool(previous["panic"])) {
-                    engine.panic = true;
-                    post(object({{"type", "safety"}, {"panic", true}}));
-                }
-                devices.restore(previous);
+            if (bool(previous["panic"])) {
+                engine.panic = true;
+                post(object({{"type", "safety"}, {"panic", true}}));
             }
+            if (!previous["scene"].isString() || !previous["panic"].isBool() ||
+                (str(previous["scene"]) == id && !devices.restore(previous)))
+                error(post, Text::fromUTF8("设备连接记录损坏，请逐路确认"));
         }
+        next.plan->attachPorts();
+        if (plan != next.plan.get()) plan = engine.publish(next.plan);
+        next.visited = true;
+        sceneId = id;
         failedPlugins.clear();
         post(devices.status());
     }
@@ -276,8 +295,12 @@ void Session::command(const Value& msg) {
             plugins.catalog();
         } else if (action == "refresh") {
             post(devices.status());
+        } else if (action == "prepareScene") {
+            const auto& scene = msg["scene"];
+            const auto key = str(scene["id"]);
+            if (key != sceneId) prepare(key, parseScene(scene), false);
         } else if (action == "sync") {
-            sync(msg["scene"], false, tx);
+            sync(msg["scene"], false, tx, str(msg["copyFrom"]));
         } else if (action == "panic") {
             if (!msg["value"].isBool()) throw GraphError("静音指令无效");
             engine.panic = clockStopped || bool(msg["value"]);
@@ -295,6 +318,7 @@ void Session::command(const Value& msg) {
         } else if (action == "resume") {
             if (clockStopped) throw GraphError("音频时钟已停止，请重启应用");
             devices.resume(id);
+            if (plan) plan->attachPorts();
             post(devices.status());
         } else if (action == "hold") {
             devices.hold(id);
@@ -303,11 +327,12 @@ void Session::command(const Value& msg) {
             plugins.open(id, *plan);
         } else if (action == "deleteStates" && plan) {
             const auto removed = str(msg["scene"]["id"]);
-            if (!removed.empty() && removed != sceneId)
-                plugins.deleteStates(removed, parseScene(msg["scene"]));
-        } else if (action == "copyStates" && plan) {
-            plugins.save(plan, sceneId);
-            plugins.copyStates(sceneId, id, plan->config());
+            if (!removed.empty() && removed != sceneId) {
+                const auto graph = parseScene(msg["scene"]);
+                scenes.erase(removed);
+                devices.forget(removed);
+                plugins.deleteStates(removed, graph);
+            }
         } else if (action == "clearClip" && plan) {
             for (const auto& n : plan->config().nodes)
                 if (id.empty() || n.id == id) plan->params(n.id).meter.clip = false;

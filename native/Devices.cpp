@@ -176,6 +176,7 @@ void Port::write(const Block& output, int n) noexcept {
 }
 void Port::shutdown() {
     ready = false;
+    ++connection;
     if (publisher) publisher->stop();
     flushInput = true;
     flushOutput = true;
@@ -188,7 +189,7 @@ void Port::shutdown() {
     mixFormat = DeviceFormat{};
 }
 void Port::resume(HardwareInfo target) {
-    if (ready || opening) return;
+    if (opening || ready) return;
     shutdown();
     startupError.clear();
     disconnected = false;
@@ -396,6 +397,7 @@ void Devices::stopAll() {
     live = false;
 }
 void Devices::holdAll() {
+    remembered.clear();
     for (auto& [id, port] : ports) port->ready = false;
     closeBridge();
     for (auto& [id, port] : ports) port->shutdown();
@@ -428,12 +430,35 @@ std::shared_ptr<Port> Devices::bind(const Id& id, Kind kind) {
     return port;
 }
 
-void Devices::activate(const Graph& graph, Backend mode) {
+void Devices::activate(const Graph& graph, Backend mode, const Id& scene) {
     std::set<Id> next;
-    for (auto& n : graph.nodes)
+    for (const auto& n : graph.nodes)
         if (n.kind != Kind::mixer) next.insert(n.device);
-    if (live && mode != backend) stopAll();
+
+    const bool switching = live && scene != activeScene;
+    if (switching && !activeScene.empty()) remembered.insert_or_assign(activeScene, connections());
+    auto target = remembered.extract(scene);
+    const Connections* recalled =
+        !target.empty() && target.mapped().mode == mode ? &target.mapped() : nullptr;
+
+    // Only a matching, previously confirmed binding can inherit a running
+    // port. A new scene (including a copy) never inherits authorisation.
+    for (const auto& id : selected) {
+        auto& port = *ports.at(id);
+        bool keep = next.contains(id);
+        if (keep && switching) {
+            keep = recalled && recalled->open.contains(id);
+            if (keep) {
+                const auto& binding = recalled->open.at(id);
+                keep = binding.endpoint == port.boundEndpoint && binding.pid == port.appPid &&
+                       binding.created == port.appBirth && matches(id, binding, mode);
+            }
+        }
+        if (mode != backend && (!switching || port.isVirtual())) keep = false;
+        if (!keep) port.shutdown();
+    }
     if (backend != mode) {
+        closeBridge();
         backend = mode;
         bananaError = 0;
         for (auto& p : virtuals)
@@ -444,20 +469,19 @@ void Devices::activate(const Graph& graph, Backend mode) {
                 p->disconnected = p->failed = false;
             }
     }
-    for (auto& [id, p] : ports)
-        if (!next.contains(id) && selected.contains(id)) p->shutdown();
     if (backend != Backend::banana || !std::any_of(next.begin(), next.end(), [](const Id& id) {
             return id.starts_with("play:") || id.starts_with("mic:");
         }))
         closeIdleBridge();
     selected = std::move(next);
+    activeScene = scene;
     live = true;
-    for (auto it = ports.begin(); it != ports.end();) {
-        if (!selected.contains(it->first) && !it->second->isVirtual())
-            it = ports.erase(it);
-        else
-            ++it;
-    }
+    if (recalled) reopen(*recalled);
+    // Dormant graphs still reference their ports. Keep those identities
+    // available to subsequent graphs, even when the driver is closed.
+    std::erase_if(ports, [&](const auto& item) {
+        return !selected.contains(item.first) && item.second.use_count() == 1 && !item.second->isVirtual();
+    });
 }
 
 const HardwareInfo* Devices::cable() const {
@@ -498,9 +522,9 @@ std::vector<HardwareInfo> appEndpoints(const std::vector<AppTarget>& apps,
 }
 
 void Devices::refresh() {
-    auto physical = enumerate();
+    auto physical = access.enumerate ? access.enumerate() : enumerate();
     hasBanana = bananaInstalled();
-    auto apps = discoverApps();
+    auto apps = access.enumerate ? std::vector<AppTarget>{} : discoverApps();
     if (live) {
         for (const auto& [id, p] : ports) {
             if (!p->isApp() || !p->appPid || (!p->ready && !p->opening)) continue;
@@ -519,7 +543,9 @@ void Devices::refresh() {
     WCHAR path[512]{};
     installed = QueryDosDeviceW(L"KotoaAudioBridge", path, 512) != 0;
     if (!live) return;
+    forgetDisconnected();
     for (auto& [id, port] : ports) {
+        if (!selected.contains(id)) continue;
         if (port->obsBus || (port->isVirtual() && backend != Backend::cable)) continue;
         const bool online = port->isVirtual()
                                 ? (port->index == 4 && cable() &&
@@ -553,13 +579,17 @@ void Devices::refresh() {
 void Devices::resume(const Id& id) {
     if (!live || !selected.contains(id) || !ports.contains(id)) throw GraphError("设备尚未绑定");
     auto& port = ports.at(id);
+    if (port->opening || port->ready) return;
     if (port->obsBus) {
         port->resume();
     } else if (!port->isVirtual()) {
         auto it = std::find_if(hardware.begin(), hardware.end(), [&](auto& d) { return d.id == id; });
         if (it == hardware.end()) throw GraphError("设备或进程已断开");
         if (it->managed(backend)) throw GraphError("该端点由当前虚拟后端管理，请改用虚拟设备");
-        port->resume(*it);
+        if (access.open)
+            access.open(*port, *it);
+        else
+            port->resume(*it);
     } else if (backend == Backend::cable) {
         if (port->index != 4 || !cable()) throw GraphError("未检测到唯一的标准 VB-CABLE 播放端");
         port->resume(*cable());
@@ -675,51 +705,114 @@ Value Devices::status() const {
                    {"processCapture", supportsAppAudio()},
                    {"bananaConnected", backend == Backend::banana && connected.load()}});
 }
-// Persist the last open ports, not just the graph. A user-stopped endpoint
-// must stay stopped. Never substitute a new process with the same executable.
-Value Devices::startupState() const {
-    Value open = array();
+Devices::Connections Devices::connections() const {
+    Connections result{backend};
     for (const auto& id : selected) {
         const auto& p = ports.at(id);
-        if (!p->ready && !p->opening) continue;
-        open.append(object({{"id", Text(id)},
-                            {"endpoint", Text(p->boundEndpoint)},
-                            {"pid", int(p->appPid)},
-                            {"created", Text(juce::int64(p->appBirth))}}));
+        if ((!p->opening && !p->ready) || p->failed || p->disconnected) continue;
+        result.open.emplace(id, Binding{p->boundEndpoint, p->appPid, p->appBirth});
     }
-    return object({{"backend", int(backend)}, {"open", open}});
+    return result;
 }
-void Devices::restore(const Value& previous) {
-    const auto* open = previous["open"].getArray();
-    if (!previous.isVoid() && (!open || int(previous["backend"]) != int(backend))) return;
-    for (const auto& id : selected) {
-        if (id.starts_with("unbound:")) continue;
-        if (!open) {
-            // Initial setup / 0.2 migration. Sending to a virtual mic or OBS
-            // and capturing an application require a first explicit connection.
-            if (!id.starts_with("capture:") && !id.starts_with("render:")) continue;
-        } else {
-            const auto it =
-                std::find_if(open->begin(), open->end(), [&](const Value& v) { return str(v["id"]) == id; });
-            if (it == open->end()) continue;
-            if (id.starts_with("process:") &&
-                std::none_of(hardware.begin(), hardware.end(), [&](const HardwareInfo& d) {
-                    return d.id == id && int(d.pid) == int((*it)["pid"]) &&
-                           Text(juce::int64(d.created)) == (*it)["created"].toString();
-                }))
-                continue;
-            if (backend == Backend::cable && id == "mic:1" &&
-                (!cable() || cable()->id != str((*it)["endpoint"])))
-                continue;
-        }
+
+bool Devices::matches(const Id& id, const Binding& binding, Backend mode) const {
+    if (id.starts_with("obs:")) return true;
+    if (id.starts_with("mic:") || id.starts_with("play:")) {
+        if (mode == Backend::banana) return hasBanana;
+        if (mode == Backend::native) return installed;
+        return id == "mic:1" && cable() && cable()->id == binding.endpoint;
+    }
+    if (id != binding.endpoint || id.starts_with("unbound:")) return false;
+    return std::any_of(hardware.begin(), hardware.end(), [&](const HardwareInfo& d) {
+        return d.id == id && !d.managed(mode) && d.pid == binding.pid && d.created == binding.created;
+    });
+}
+
+// A device can disappear while its scene is dormant, or before startup.
+// Replugging it later must not silently re-arm that scene.
+void Devices::forgetDisconnected() {
+    for (auto& [scene, saved] : remembered)
+        std::erase_if(saved.open,
+                      [&](const auto& item) { return !matches(item.first, item.second, saved.mode); });
+}
+
+void Devices::reopen(const Connections& saved) {
+    if (saved.mode != backend) return;
+    for (const auto& [id, binding] : saved.open) {
+        if (!selected.contains(id) || !matches(id, binding, backend)) continue;
+        auto& port = *ports.at(id);
+        if (port.opening || port.ready) continue;
         try {
             resume(id);
         } catch (const GraphError& error) {
-            // Missing or occupied endpoint. Keep other paths running.
-            ports.at(id)->startupError = Text::fromUTF8(error.what());
+            // A missing or occupied port must not take down other paths.
+            port.startupError = Text::fromUTF8(error.what());
         }
     }
 }
+
+// Retain the original top-level fields for profiles created before scene
+// recall. A stopped port is absent, even if another scene uses that device.
+Value Devices::startupState() const {
+    const auto serialize = [](const Connections& saved) {
+        auto open = array();
+        for (const auto& [id, b] : saved.open)
+            open.append(object({{"id", Text(id)},
+                                {"endpoint", Text(b.endpoint)},
+                                {"pid", int(b.pid)},
+                                {"created", Text(juce::int64(b.created))}}));
+        return object({{"backend", int(saved.mode)}, {"open", open}});
+    };
+    auto state = serialize(connections());
+    auto others = array();
+    for (const auto& [id, saved] : remembered) {
+        if (saved.open.empty()) continue;
+        auto entry = serialize(saved);
+        put(entry, "scene", Text(id));
+        others.append(entry);
+    }
+    put(state, "scenes", others);
+    return state;
+}
+
+bool Devices::restore(const Value& previous) {
+    const auto parse = [](const Value& value, Connections& result) {
+        const auto* open = value["open"].getArray();
+        if (!open || open->size() > 256 || !value["backend"].isInt() || int(value["backend"]) < 0 ||
+            int(value["backend"]) > int(Backend::native))
+            return false;
+        result.mode = Backend(int(value["backend"]));
+        for (const auto& v : *open) {
+            if (!v["id"].isString() || str(v["id"]).empty() || !v["endpoint"].isString() ||
+                !v["pid"].isInt() || !v["created"].isString())
+                return false;
+            const auto created = v["created"].toString().getLargeIntValue();
+            if (created < 0 || Text(created) != v["created"].toString()) return false;
+            Binding binding{str(v["endpoint"]), DWORD(int(v["pid"])), uint64_t(created)};
+            if (!result.open.emplace(str(v["id"]), std::move(binding)).second) return false;
+        }
+        return true;
+    };
+    // Validate the entire file before opening a single device.
+    Connections current{};
+    if (!parse(previous, current)) return false;
+    std::map<Id, Connections> others;
+    if (previous.hasProperty("scenes")) {
+        const auto* scenes = previous["scenes"].getArray();
+        if (!scenes) return false;
+        for (const auto& v : *scenes) {
+            const auto id = str(v["scene"]);
+            if (!v["scene"].isString() || id.empty() || id == activeScene || others.contains(id) ||
+                !parse(v, others[id]))
+                return false;
+        }
+    }
+    remembered = std::move(others);
+    forgetDisconnected();
+    reopen(current);
+    return true;
+}
+
 unsigned Devices::errors() const {
     unsigned total = backend == Backend::native && connected ? driverDrops.load() : 0;
     if (live)

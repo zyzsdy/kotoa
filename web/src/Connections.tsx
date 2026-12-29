@@ -1,4 +1,5 @@
 import { tr } from './i18n'
+import { iconHint } from './Tooltip'
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
   Check,
@@ -57,13 +58,13 @@ export function Connections() {
         {tr('音频连接')}
         <button
           className="icon"
-          title={tr('刷新设备与应用')}
+          {...iconHint(tr('刷新设备与应用'))}
           disabled={!native}
           onClick={() => send('refresh')}
         >
           <RefreshCw size={14} />
         </button>
-        <button className="icon" title={tr('关闭音频连接')} onClick={close}>
+        <button className="icon" {...iconHint(tr('关闭音频连接'))} onClick={close}>
           <X size={16} />
         </button>
       </h3>
@@ -128,7 +129,7 @@ export function Connections() {
           <b>{backendNames[mode]}</b>
           <small>{capacities[mode]}</small>
           <i
-            title={installed[mode] ? tr('已检测到') : tr('未检测到')}
+            data-hint={installed[mode] ? tr('已检测到') : tr('未检测到')}
             className={'led ' + (installed[mode] ? '' : 'off')}
           />
         </button>

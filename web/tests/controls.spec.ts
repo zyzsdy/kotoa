@@ -98,6 +98,49 @@ test('compact stereo controls use only icons and show names and values on hover 
   await p.keyboard.press('Escape')
   await expect(hint).toHaveCount(0)
 })
+test('custom hints cover ordinary controls, live faders and Chinese dial values without serif fallback', async ({
+  page: p,
+}) => {
+  const hint = p.getByRole('tooltip')
+  await p.setViewportSize({ width: 1024, height: 680 })
+  await expect(p.locator('body [title],svg title')).toHaveCount(0)
+  for (const control of [
+    p.locator('.global-trigger'),
+    p.locator('footer [data-hint]').first(),
+    p.locator('.undo-pair button').first(),
+  ]) {
+    await control.hover()
+    await expect(hint).toHaveText((await control.getAttribute('data-hint'))!)
+    await expect(control).toHaveAttribute('aria-describedby', (await hint.getAttribute('id'))!)
+    await expect(hint).toBeInViewport({ ratio: 1 })
+  }
+  const music = node(p, 'music')
+  const fader = music.locator('[role=slider][aria-valuemax="12"]')
+  await fader.hover()
+  await p.mouse.wheel(0, -120)
+  await expect(fader).toHaveAttribute('aria-valuenow', '-7.5')
+  await expect(hint.locator('code')).toHaveText((await fader.getAttribute('aria-valuetext'))!)
+  await music.locator('[data-dial=pan]').hover()
+  await expect(hint.locator('code')).toHaveText('居中 0%')
+  await expect(hint).toBeInViewport({ ratio: 1 })
+  // Check the rendered glyphs, including the CJK fallback after JetBrains Mono.
+  const cdp = await p.context().newCDPSession(p)
+  await cdp.send('DOM.enable')
+  await cdp.send('CSS.enable')
+  const { root } = await cdp.send('DOM.getDocument')
+  for (const selector of ['.control-hint code', '.control-hint strong', '.control-hint small']) {
+    const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector })
+    const { fonts } = await cdp.send('CSS.getPlatformFontsForNode', { nodeId })
+    expect(fonts.length).toBeGreaterThan(0)
+    expect(fonts.map((f) => f.familyName).join(',')).not.toMatch(/SimSun|宋体/i)
+  }
+  await cdp.detach()
+  await p.mouse.move(1, 1)
+  await expect(hint).toHaveCount(0)
+  await p.locator('.global-trigger').click()
+  await expect(p.locator('body [title],svg title')).toHaveCount(0)
+})
+
 test('whole-strip direct mode is independent of mute, survives reload and pauses auxiliary processing', async ({
   page: p,
 }) => {
@@ -125,7 +168,7 @@ test('whole-strip direct mode is independent of mute, survives reload and pauses
   await slot(p, 'compress').click()
   await expect(panel(p)).toContainText('静音仍然有效')
   await close(p)
-  await p.locator('button[title="锁定路由"]').click()
+  await p.getByRole('button', { name: '锁定路由', exact: true }).click()
   await power.click()
   await expect(sc).not.toContainText('侧链暂停')
   await expect(music.locator('.fader')).toHaveAttribute('aria-valuenow', '-8.5')

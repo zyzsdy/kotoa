@@ -1,22 +1,13 @@
-import {
-  incoming,
-  isPhysical,
-  nodeOf,
-  outgoing,
-  type Point,
-  type Scene,
-  type Tap,
-  type Track,
-  type Wire,
-} from './model'
+import { incoming, nodeOf, outgoing, type Point, type Scene, type Tap, type Track, type Wire } from './model'
 
 export const GRID = 16
+export const slotPitch = 28
 export const snap = (x: number) => Math.round(x / GRID) * GRID
 export const size = (n: Track) => {
-  if (n.kind === 'source') return { w: 224, h: isPhysical(n.device) ? 110 : 84 }
-  if (n.kind === 'destination') return { w: 260, h: isPhysical(n.device) ? 126 : 100 }
-  if (n.compact) return { w: 276, h: n.collapsed ? 116 : 146 + 28 * Math.max(0, n.slots.length - 1) }
-  return { w: 224, h: n.collapsed ? 218 : 302 + 28 * Math.max(0, n.slots.length - 2) }
+  if (n.kind === 'source') return { w: 224, h: 84 }
+  if (n.kind === 'destination') return { w: 260, h: 100 }
+  if (n.compact) return { w: 276, h: n.collapsed ? 116 : 146 + slotPitch * Math.max(0, n.slots.length - 1) }
+  return { w: 224, h: n.collapsed ? 218 : 302 + slotPitch * Math.max(0, n.slots.length - 2) }
 }
 export const midX = (n: Track) => n.x + size(n).w / 2
 export const midY = (n: Track) => n.y + size(n).h / 2
@@ -88,7 +79,7 @@ export function arrange(scene: Scene) {
   position(rows[0], false)
 }
 
-export const rowY = (n: Track, i: number) => (n.collapsed ? 22 : (n.compact ? 55 : 60) + i * 28)
+export const rowY = (n: Track, i: number) => (n.collapsed ? 22 : (n.compact ? 55 : 60) + i * slotPitch)
 export const tapY = (n: Track, tap: Tap) => {
   if (tap === 'post') return size(n).h
   if (n.collapsed) return 24

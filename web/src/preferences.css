@@ -18,7 +18,9 @@
   --ok: #16854d;
 }
 :root:lang(ja) {
-  font-family: 'Plus Jakarta Sans Variable', 'Yu Gothic UI', Meiryo, system-ui, sans-serif;
+  --cjk:
+    'Yu Gothic UI', Meiryo, 'Noto Sans JP', 'Hiragino Sans', 'Microsoft YaHei UI', 'Microsoft YaHei',
+    'Noto Sans SC';
 }
 .toolbar {
   app-region: drag;

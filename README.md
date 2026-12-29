@@ -12,7 +12,7 @@
 
 完整解压 `Kotoa-windows-x64-0.3.0.zip`，打开 `Kotoa\Kotoa.exe`。本工作区的打包目录为 `out\Kotoa-0.3.0`。程序需要 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。[应用音频捕获](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/)需要 Windows 内部版本 20348 或更高，推荐 Windows 11。
 
-**Kotoa 启动后直接使用真实音频设备。** 第一次打开「日常连麦直播」时，程序会尝试绑定 Windows 默认录音设备和默认物理播放设备。已有场景沿用保存的设备。请先核对监听音量，再选择播放器和会议进程，首次采集应用声音、向 OBS 或虚拟设备发送前需逐路确认。左下角可打开[音频连接与虚拟后端](docs/screenshots/connections.png)。详细步骤见[快速上手](docs/quick-start.md)。
+**首次在场景中使用设备时，请先确认采集或发声。** 第一次打开「日常连麦直播」时，程序会尝试绑定 Windows 默认录音设备和默认物理播放设备。请先核对设备、监听音量和发送目标。切回已配置的场景时，Kotoa 会恢复已确认且仍匹配的连接。左下角可打开[音频连接与虚拟后端](docs/screenshots/connections.png)。详细步骤见[快速上手](docs/quick-start.md)。
 
 | 场景 | 连接方式 |
 | --- | --- |
@@ -25,6 +25,7 @@
 
 ## 画布和混音
 
+- 在空白处按住左键拖动画布，按住 Ctrl 滚动滚轮缩放。按住 Ctrl 点击多个节点即可多选。指针悬停在推子或旋钮上时，滚轮调节数值，Ctrl 加滚轮微调。
 - 可编辑主路、插件前后取点、推子前后分支和插件辅助输入。引擎同时检查主路与侧链的环路。
 - 可在 44.1 / 48 kHz、单声道和立体声之间路由。引擎在汇合点对齐重采样与插件报告的延迟，用 10 ms 淡变处理常规切换。
 - 物理设备卡片自动跟随声道格式。麦克风只有一侧有声时，直接在卡片上选择该侧。单耳监听时，在耳机卡片上选择「合并」。[设备格式与声道选择](docs/quick-start.md#麦克风和耳机的声道)
@@ -32,7 +33,7 @@
 - 内置噪声门限、EQ、侧链压缩器、母带限幅器和单声道合并。单击插件名称调整参数，设置随场景保存。[混音器和内置插件](docs/quick-start.md#混音器和内置插件)
 - 可扫描本机 x64 VST2 和 VST3 效果器，打开独立原生编辑器并按场景保存插件状态。同厂商同名的可用版本优先显示 VST3。
 - 直播控台自动锁定拓扑，置顶悬浮条提供推子微调、通道静音和紧急总静音。按住 Ctrl 拖动推子、滚动滚轮或按方向键，每步微调 0.05 dB。
-- 在场景菜单中可另存副本或删除场景。删除最后一个场景时会新建空白场景。
+- 切换场景时复用已准备的插件和两边都已确认的相同设备连接。每个场景分别保留插件参数、旁通和推子设置。可在场景菜单中另存副本或删除场景。删除最后一个场景时会新建空白场景。
 
 | [逆向溯源](docs/screenshots/trace.png) | [直播控台](docs/screenshots/live.png) | [悬浮条](docs/screenshots/mini.png) |
 | --- | --- | --- |

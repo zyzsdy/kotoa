@@ -1,4 +1,5 @@
 import { tr } from './i18n'
+import { iconHint } from './Tooltip'
 import { useEffect, useRef, useState } from 'react'
 import { AppWindow, ArrowDownLeft, ArrowRight, GripHorizontal, Maximize2, Star } from 'lucide-react'
 import { send, subscribeMeters } from './bridge'
@@ -49,7 +50,7 @@ function LiveCard({ n, destinations }: { n: Track; destinations: string[] }) {
         <MixerSwitch node={n} />
         <Name node={n} />
       </div>
-      <div className="goes" title={label}>
+      <div className="goes" data-hint={label}>
         <ArrowRight size={12} />
         <span>
           {label ||
@@ -62,7 +63,7 @@ function LiveCard({ n, destinations }: { n: Track; destinations: string[] }) {
       </div>
       <button
         className={'chain-status ' + (duck ? 'duck' : '')}
-        title={tr('旁通或启用整条插件链')}
+        data-hint={tr('旁通或启用整条插件链')}
         disabled={!n.slots.length || n.bypass}
         onClick={() => bypass(n.id)}
       >
@@ -126,7 +127,7 @@ export function Live() {
                 {status === 'guarded' && d ? (
                   <Resume device={d} />
                 ) : (
-                  <button className="dest-sources" title={label} onClick={() => toggleTrace(n.id)}>
+                  <button className="dest-sources" data-hint={label} onClick={() => toggleTrace(n.id)}>
                     {status === 'offline'
                       ? tr('设备已断开')
                       : status === 'unbound'
@@ -157,10 +158,10 @@ export function MiniBar() {
       onPointerEnter={() => send('opacity', { active: true })}
       onPointerLeave={() => send('opacity', { active: false })}
     >
-      <button className="grip" onPointerDown={() => send('dragMini')} title={tr('拖动贴边')}>
+      <button className="grip" onPointerDown={() => send('dragMini')} {...iconHint(tr('拖动贴边'))}>
         <GripHorizontal size={19} />
       </button>
-      <button className="flip" title={tr('切换横竖方向')} onClick={() => send('flip')}>
+      <button className="flip" {...iconHint(tr('切换横竖方向'))} onClick={() => send('flip')}>
         <AppWindow size={14} />
         {!s.horizontal && 'Kotoa'}
       </button>
@@ -170,12 +171,9 @@ export function MiniBar() {
             key={n.id}
             className={'mini-track ' + (n.mute ? 'muted' : '')}
             style={tint(n.color)}
-            title={
-              nameOf(n) +
-              ' · ' +
-              (n.bypass ? tr('混音器直通') : dbText(n.db)) +
-              tr(' · 滚轮调节 · Shift 0.2 dB · Ctrl 0.05 dB')
-            }
+            data-hint={nameOf(n)}
+            data-hint-value={n.bypass ? tr('混音器直通') : dbText(n.db)}
+            data-hint-detail={tr('滚轮调节 · Shift 0.2 dB · Ctrl 0.05 dB')}
             onWheel={(e) =>
               send('miniAction', {
                 action: 'adjust',
@@ -204,7 +202,7 @@ export function MiniBar() {
       >
         {s.panic ? tr('恢复') : tr('总静音')}
       </button>
-      <button className="restore" onClick={() => send('restore')}>
+      <button className="restore" {...iconHint(tr('主窗口'))} onClick={() => send('restore')}>
         {s.horizontal ? (
           <Maximize2 size={13} />
         ) : (

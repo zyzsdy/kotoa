@@ -36,6 +36,10 @@ void Parameters::set(const Node& n) noexcept {
 void Endpoint::begin(Kind kind, int frames, std::uint64_t tick) noexcept {
     if (started == tick) return;
     started = tick;
+    if (const auto active = connection.load(); lastConnection != active) {
+        lastConnection = active;
+        open = Ramp{};
+    }
     data.clear(frames);
     if (kind == Kind::source && ready.load()) {
         read(data, frames, tick);
@@ -54,7 +58,7 @@ void Endpoint::begin(Kind kind, int frames, std::uint64_t tick) noexcept {
 void Endpoint::finish(int frames, std::uint64_t tick, bool panic) noexcept {
     if (committed == tick) return;
     committed = tick;
-    const bool live = ready.load() && !panic;
+    const bool live = ready.load() && lastConnection == connection.load() && !panic;
     if (!live) {
         data.clear(frames);
         open = Ramp{};
@@ -111,6 +115,8 @@ struct Plan::Stage {
     Ramp fader, audible, processing;
     StereoControl stereo;
     std::shared_ptr<Endpoint> port;
+    std::atomic<std::uint64_t> connection{};
+    bool attached = false;
     Block main, direct, tapped;
     Channel wet{};
     int insertDelay = 0, prime = 0;
@@ -129,6 +135,20 @@ struct Plan::Stage {
         const auto mode = controls.channelMode.load();
         return StereoMatrix::channels(mode == ChannelMode::automatic && spec->channels == 1 ? ChannelMode::sum
                                                                                             : mode);
+    }
+    // A dormant scene retains its processors and controls, but samples from
+    // the previous timeline must not leak out of alignment or SRC buffers.
+    void resume() noexcept {
+        prime = insertDelay;
+        for (auto& fx : rack) {
+            fx->alignMain.reset();
+            fx->alignDry.reset();
+            fx->alignDirect.reset();
+        }
+        for (auto& w : sends) {
+            w.converter.reset();
+            w.compensation.reset();
+        }
     }
     void beginMixer() noexcept {
         const bool bypass = controls.bypass.load();
@@ -213,6 +233,7 @@ Plan::Plan(Graph input, const Connect& connect, const Instantiate& instantiate) 
             if (it->second.first != n.kind || !it->second.second)
                 throw GraphError("设备方向或绑定无效", {n.id});
             s.port = it->second.second;
+            s.connection = s.port->connection.load();
         }
         for (auto& slot : n.slots) {
             requireId(slot.id);
@@ -400,13 +421,24 @@ void Plan::setControls(const Graph& next) {
     }
 }
 
+void Plan::attachPorts() noexcept {
+    for (auto* s : order)
+        if (s->port) s->connection = s->port->connection.load();
+}
+
 void Plan::render(std::uint64_t tick, int count, int progress, bool leaving, bool panic) noexcept {
+    const bool resume = nextTick != UINT64_MAX && nextTick != tick;
+    nextTick = tick + count;
     for (auto* s : order) {
+        if (resume) s->resume();
         const auto& n = *s->spec;
         const int frames = int(frameAt(tick + count, n.rate) - frameAt(tick, n.rate));
         s->frames = frames;
         s->main.clear(frames);
-        if (s->port) s->port->begin(n.kind, count, tick);
+        if (s->port) {
+            s->attached = s->connection.load() == s->port->connection.load();
+            if (s->attached) s->port->begin(n.kind, count, tick);
+        }
         for (auto& fx : s->rack)
             for (auto& aux : fx->aux) aux.buffer.clear(frames);
     }
@@ -414,7 +446,7 @@ void Plan::render(std::uint64_t tick, int count, int progress, bool leaving, boo
         const auto& n = *s->spec;
         const auto frames = s->frames;
         auto& b = s->main;
-        if (n.kind == Kind::source) {
+        if (n.kind == Kind::source && s->attached) {
             const auto& data = s->port->data;
             if (n.device.starts_with("capture:")) s->controls.meter.measureInput(data, frames);
             for (int c = 0; c < 2; ++c) std::copy_n(data[c].data(), frames, b[c].data());
@@ -434,6 +466,7 @@ void Plan::render(std::uint64_t tick, int count, int progress, bool leaving, boo
         if (n.kind == Kind::mixer) s->send(preFader, tick);
         s->finishFader();
         if (n.kind == Kind::destination) {
+            if (!s->attached) continue;
             if (panic || !s->port->ready) b.clear(frames);
             for (int i = 0; i < frames; ++i) {
                 const float t = std::min(1.f, (progress + i + 1) / float(fadeFrames));
@@ -449,7 +482,8 @@ void Plan::render(std::uint64_t tick, int count, int progress, bool leaving, boo
 
 void Plan::commit(std::uint64_t clock, int frames, bool panic) noexcept {
     for (auto* s : order)
-        if (s->spec->kind == Kind::destination) {
+        if (s->spec->kind == Kind::destination && s->attached &&
+            s->connection.load() == s->port->connection.load()) {
             s->port->finish(frames, clock, panic);
             s->controls.meter.measure(s->port->data, frames);
         }
@@ -461,11 +495,17 @@ Engine::~Engine() {
     delete old;
     collect();
 }
-Plan* Engine::publish(std::unique_ptr<Plan> next) {
-    auto* ptr = next.release();
-    delete pending.exchange(ptr);
+Plan* Engine::publish(std::shared_ptr<Plan> next) {
+    auto* ptr = next.get();
+    delete pending.exchange(new Publication{std::move(next)});
     collect();
     return ptr;
+}
+void Engine::retire(Publication* item) noexcept {
+    auto* head = retired.load();
+    do {
+        item->retiredNext = head;
+    } while (!retired.compare_exchange_weak(head, item));
 }
 void Engine::collect() {
     auto* p = retired.exchange(nullptr);
@@ -478,24 +518,28 @@ void Engine::collect() {
 
 void Engine::process(int count) noexcept {
     if (count <= 0 || count > maxBlock) return;
-    if (!old)
-        if (auto* plan = pending.exchange(nullptr)) {
-            old = current;
-            current = plan;
-            progress = 0;
+    if (!old) {
+        if (auto* next = pending.exchange(nullptr)) {
+            // A -> B -> A within one block coalesces to A. Never process
+            // the same stateful plug-in twice for a single block.
+            if (current && current->plan == next->plan) {
+                retire(next);
+            } else {
+                old = current;
+                current = next;
+                progress = 0;
+            }
         }
+    }
     const auto tick = rendered.load(std::memory_order_relaxed);
     const bool silent = panic.load();
-    if (old) old->render(tick, count, progress, true, silent);
-    if (current) current->render(tick, count, progress, false, silent);
-    if (current) current->commit(tick, count, silent);
-    if (old) old->commit(tick, count, silent);
+    if (old) old->plan->render(tick, count, progress, true, silent);
+    if (current) current->plan->render(tick, count, progress, false, silent);
+    if (current) current->plan->commit(tick, count, silent);
+    if (old) old->plan->commit(tick, count, silent);
     progress = std::min(fadeFrames, progress + count);
     if (old && progress == fadeFrames) {
-        auto* head = retired.load();
-        do {
-            old->retiredNext = head;
-        } while (!retired.compare_exchange_weak(head, old));
+        retire(old);
         old = nullptr;
     }
     rendered.store(tick + count, std::memory_order_release);

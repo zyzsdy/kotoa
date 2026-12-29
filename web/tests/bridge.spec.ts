@@ -8,6 +8,7 @@ declare global {
     replies: (message: HostMessage) => void
     calls: Action[]
     rejectNext?: boolean
+    deferSync?: boolean
     startupDevices?: Device[]
   }
 }
@@ -41,7 +42,7 @@ test.beforeEach(async ({ page }) => {
           queueMicrotask(() =>
             window.replies({ type: 'devices', devices: window.startupDevices ?? [], driver: false }),
           )
-        if (action.type === 'sync') {
+        if (action.type === 'sync' && !window.deferSync) {
           const refuse = window.rejectNext
           window.rejectNext = false
           queueMicrotask(() =>
@@ -121,11 +122,11 @@ test('physical cards follow the Windows format, preserve manual selection and ne
       id,
     )
   await report(mono, stereo, surround)
-  await expect(p.locator('.node .device-channels')).toHaveCount(2)
+  await expect(p.locator('.node .channel-picker')).toHaveCount(2)
   await mic.locator('.node-name').click()
   await inspector.locator('select').first().selectOption(mono.id)
   await expect(mic.locator('[data-mode=auto]')).toHaveText('自动 1ch')
-  await expect(mic.locator('[data-mode=auto]')).toHaveAttribute('aria-pressed', 'true')
+  await expect(mic.locator('.channel-picker')).toHaveAttribute('data-mode', 'auto')
   await expect(mic.locator('.meter span')).toHaveCount(1)
   await expect(format).toContainText('44.1 kHz')
   await expect(format).toContainText('1 · 单声道')
@@ -136,7 +137,14 @@ test('physical cards follow the Windows format, preserve manual selection and ne
   await expect(mic.locator('.meter span')).toHaveCount(2)
   await expect(format).toContainText('96 kHz')
   await expect(format).toContainText('2 · 立体声')
-  await mic.locator('[data-mode=left]').click()
+  await expect(mic.locator('[data-mode]')).toHaveCount(1)
+  await expect(format.locator('[data-mode]')).toHaveCount(4)
+  await mic.locator('.channel-picker').click()
+  await expect(p.getByRole('menuitemradio')).toHaveCount(4)
+  await expect(p.getByRole('menuitemradio', { checked: true })).toHaveText('自动 2ch')
+  await p.getByRole('menu').locator('[data-mode=left]').click()
+  await expect(p.getByRole('menu')).toHaveCount(0)
+  await expect(mic.locator('.channel-picker')).toHaveText('L→LR')
   await expect(format.locator('[data-mode=left]')).toHaveAttribute('aria-pressed', 'true')
   await expect(format.locator('.input-side')).toHaveCount(2)
   await reply(p, {
@@ -149,26 +157,31 @@ test('physical cards follow the Windows format, preserve manual selection and ne
   await expect(mic.locator('.meter span').nth(1)).toHaveCSS('--v', '80%')
   expect(await selected('usb')).toMatchObject({ channelMode: 'left', channels: 2, device: stereo.id })
   await format.locator('[data-mode=right]').click()
-  await expect(mic.locator('[data-mode=right]')).toHaveAttribute('aria-pressed', 'true')
+  await expect(mic.locator('.channel-picker')).toHaveAttribute('data-mode', 'right')
   await report({ ...stereo, state: 'offline', active: false })
   await expect(format.locator('.input-peaks')).toHaveCount(0)
   await expect(format).toContainText('未知')
   await expect(format).not.toContainText('96 kHz')
   await report(mono, { ...stereo, state: 'guarded', active: false, sampleRate: 48000 }, surround)
-  await expect(mic.locator('[data-mode=right]')).toHaveAttribute('aria-pressed', 'true')
+  await expect(mic.locator('.channel-picker')).toHaveAttribute('data-mode', 'right')
   await expect(format).not.toContainText('应用音频流')
   await expect(format).toContainText('48 kHz')
   await p.reload()
   await report(mono, stereo, surround)
-  await expect(mic.locator('[data-mode=right]')).toHaveAttribute('aria-pressed', 'true')
+  await expect(mic.locator('.channel-picker')).toHaveAttribute('data-mode', 'right')
   await mic.locator('.node-name').click()
   await inspector.locator('select').first().selectOption(mono.id)
-  await expect(mic.locator('[data-mode=auto]')).toHaveAttribute('aria-pressed', 'true')
+  await expect(mic.locator('.channel-picker')).toHaveAttribute('data-mode', 'auto')
   const output = node(p, 'phones')
   await output.locator('.node-name').click()
   await inspector.locator('select').first().selectOption(surround.id)
   await expect(format).toContainText('8 声道')
-  await output.locator('[data-mode=sum]').click()
+  await output.locator('.channel-picker').click()
+  await expect(p.getByRole('menu')).toBeInViewport({ ratio: 1 })
+  await p.keyboard.press('ArrowDown')
+  await p.keyboard.press('Enter')
+  await expect(output.locator('.channel-picker')).toHaveText('合并')
+  await expect(output.locator('.channel-picker')).toBeFocused()
   await expect(format.locator('[data-mode=sum]')).toHaveAttribute('aria-pressed', 'true')
   expect(await selected('phones')).toMatchObject({ channelMode: 'sum', device: phones.id })
   expect(await p.evaluate(() => window.calls.some((a) => a.type === 'resume'))).toBe(false)
@@ -202,7 +215,7 @@ test('installs OBS only after explicit confirmation and never sends a path from 
   page: p,
 }) => {
   const open = async () => {
-    await p.getByTitle('音频连接与虚拟后端').click()
+    await p.locator('footer button[data-hint="音频连接与虚拟后端"]').click()
     await p.getByRole('button', { name: '安装 OBS 插件', exact: true }).click()
     await expect(p.getByRole('dialog')).toContainText('%ProgramData%\\obs-studio\\plugins\\kotoa-audio')
   }
@@ -242,7 +255,7 @@ test('binds application audio to the conference return without recording on sele
   expect(await p.evaluate(() => window.calls.some((a) => a.type === 'resume'))).toBe(false)
   await node(p, 'return').locator('.resume').click()
   expect(await p.evaluate(() => window.calls.at(-1))).toMatchObject({ type: 'resume', id: app.id })
-  await p.getByTitle('添加节点', { exact: true }).click()
+  await p.getByRole('button', { name: '添加节点', exact: true }).click()
   await p.getByText('应用进程', { exact: true }).click()
   await p.getByPlaceholder('搜索应用名称或 PID').fill('335')
   await p.locator('.popover').getByText('Meeting.exe', { exact: true }).click()
@@ -260,7 +273,7 @@ test('backend switching requires live confirmation and Banana takes over only on
     cable: true,
     banana: true,
   })
-  await p.getByTitle('音频连接与虚拟后端').click()
+  await p.locator('footer button[data-hint="音频连接与虚拟后端"]').click()
   await p.locator('.backend-option').filter({ hasText: 'Banana' }).click()
   await p.getByRole('button', { name: '切换后端', exact: true }).click()
   expect(await p.evaluate(() => window.calls.at(-1)?.scene.backend)).toBe('banana')
@@ -407,7 +420,7 @@ test('mixer controls, physical formats and parameter panels fit all locales and 
       await expect(p.locator('.hardware-format')).toContainText('44.1 kHz')
       await expect(node(p, 'usb').locator('[data-mode=auto]')).toContainText('2ch')
       const cards =
-        '.hardware-format,.hardware-format .setting,.device-channels,.device-channels button,.mixer-head,.controls,.primary-gain,.stereo-controls,.dial-face,.stereo-controls button'
+        '.hardware-format,.hardware-format .setting,.channel-picker,.device-channels,.device-channels button,.mixer-head,.controls,.primary-gain,.stereo-controls,.dial-face,.stereo-controls button'
       expect.soft(await overflow(cards), lang + ' ' + theme).toEqual([])
       await node(p, 'voice').locator('[data-dial=pan]').hover()
       await expect(p.getByRole('tooltip')).toBeInViewport({ ratio: 1 })
@@ -556,17 +569,17 @@ test('integrated caption and status, no mode switch, compact controls at minimum
   await expect(p.locator('.popover')).toContainText('引擎与设备')
   await expect(p.locator('.popover')).not.toContainText('试音')
   await p.keyboard.press('Escape')
-  await p.getByTitle('音频连接与虚拟后端').click()
+  await p.locator('footer button[data-hint="音频连接与虚拟后端"]').click()
   await expect(p.locator('.popover')).not.toContainText('引擎与设备')
   await p.keyboard.press('Escape')
   for (const label of ['一键整理', '锁定路由'])
-    await expect(p.getByTitle(label, { exact: true })).toHaveText('')
+    await expect(p.getByRole('button', { name: label, exact: true })).toHaveText('')
   for (const [label, action] of [
     ['最小化', 'minimize'],
     ['最大化', 'maximize'],
     ['关闭', 'close'],
   ]) {
-    await p.getByTitle(label, { exact: true }).click()
+    await p.getByRole('button', { name: label, exact: true }).click()
     expect(await p.evaluate(() => window.calls.at(-1))).toEqual({ type: 'window', action })
   }
   await reply(p, {
@@ -576,7 +589,7 @@ test('integrated caption and status, no mode switch, compact controls at minimum
     profile: 'X:\\Kotoa',
     defaultProfile: 'X:\\Default',
   })
-  await expect(p.getByTitle('还原')).toBeVisible()
+  await expect(p.getByRole('button', { name: '还原', exact: true })).toBeVisible()
   await p.locator('.global-trigger').click()
   for (const lang of ['zh', 'en', 'ja']) {
     await p.locator('.preferences select').selectOption(lang)
@@ -636,9 +649,56 @@ test('scan roots, profile confirmation and release checks are host-mediated', as
   await p.getByText('查看发布页').click()
   expect(await last()).toEqual({ type: 'openResource', id: 'releases' })
 })
+test('saved scenes prepare once, switch directly and retain separate parameters across queued edits', async ({
+  page: p,
+}) => {
+  const choose = async (name: string) => {
+    await p.locator('.scene').click()
+    await p.locator('.scene-entry').getByText(name, { exact: true }).click()
+    await expect(p.locator('.scene')).toContainText(name)
+    await expect(p.getByRole('dialog')).toHaveCount(0)
+  }
+  await p.locator('.scene').click()
+  await p.getByText('另存为副本', { exact: true }).click()
+  await p.getByRole('dialog').locator('input').fill('唱歌')
+  await p.getByText('确定', { exact: true }).click()
+  await expect(p.locator('.scene')).toContainText('唱歌')
+  const [original, copy] = await p.evaluate(() => window.calls.filter((c) => c.type === 'sync'))
+  expect(copy).toMatchObject({ copyFrom: original.scene.id })
+  expect(copy.scene.id).not.toBe(original.scene.id)
+  await p.reload()
+  await expect
+    .poll(() => p.evaluate(() => window.calls.map((c) => c.type)))
+    .toEqual(['ready', 'sync', 'prepareScene'])
+  const knob = node(p, 'music').locator('[data-dial=pan]')
+  await p.evaluate(() => {
+    window.deferSync = true
+    window.calls = []
+  })
+  await knob.hover()
+  await p.mouse.wheel(0, -120)
+  await expect(knob).toHaveAttribute('aria-valuenow', '5')
+  await choose('日常连麦直播')
+  await expect(knob).toHaveAttribute('aria-valuenow', '0')
+  await choose('唱歌')
+  await expect(knob).toHaveAttribute('aria-valuenow', '5')
+  const edits = await p.evaluate(() => window.calls)
+  expect(edits.map((c) => c.type)).toEqual(['sync', 'sync', 'sync'])
+  for (const { tx } of edits) await reply(p, { type: 'ack', tx, latency: {}, samples: {}, faults: {} })
+  await p.reload()
+  await expect(knob).toHaveAttribute('aria-valuenow', '5')
+  await choose('日常连麦直播')
+  await expect(knob).toHaveAttribute('aria-valuenow', '0')
+  await p.locator('.view-switch').getByText('直播控台').click()
+  await choose('唱歌')
+  await expect(p.locator('.live-card').first()).toBeVisible()
+  await p.locator('.view-switch').getByText('路由画布').click()
+  await expect(knob).toHaveAttribute('aria-valuenow', '5')
+})
+
 test('refused scene switch preserves the active scene on disk during deletion', async ({ page: p }) => {
   await p.locator('.scene').click()
-  await p.getByTitle('删除场景').click()
+  await p.getByRole('button', { name: /^删除场景/ }).click()
   await p.evaluate(() => (window.rejectNext = true))
   await p.getByText('删除', { exact: true }).click()
   await expect(p.getByRole('status')).toContainText('宿主拒绝')

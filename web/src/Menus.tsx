@@ -21,9 +21,10 @@ import {
   X,
 } from 'lucide-react'
 import { native, send } from './bridge'
+import { channelModes, modeDescription, modeName } from './builtins'
 import { effectChoices, type FormatFilter } from './effects'
 import { EffectSettings } from './EffectSettings'
-import { NodeIcon, openEffect, rename, Resume, tint } from './Controls'
+import { channelLabels, NodeIcon, openEffect, rename, Resume, tint } from './Controls'
 import { WireOptions } from './Inspector'
 import {
   nameOf,
@@ -141,7 +142,7 @@ function AddMenu() {
                 <button
                   key={d.id}
                   className="menu-row"
-                  title={d.pid ? d.id.slice(8) : d.name}
+                  data-hint={d.pid ? d.id.slice(8) : d.name}
                   disabled={locked(s)}
                   onClick={() => addNode(d)}
                 >
@@ -191,7 +192,7 @@ function SceneMenu() {
           <button
             className="icon remove"
             disabled={locked(s)}
-            title={tr('删除场景')}
+            data-hint={tr('删除场景')}
             aria-label={tr('删除场景「{0}」', nameOf(scene))}
             onClick={() => deleteScene(scene)}
           >
@@ -503,6 +504,64 @@ function Health() {
   )
 }
 
+function ChannelMenu({ node: n, trigger }: { node: Track; trigger: HTMLButtonElement }) {
+  const s = useStudio()
+  const labels = channelLabels(s.devices.find((d) => d.id === n.device))
+  const options = useRef<HTMLDivElement>(null)
+  const dismiss = () => {
+    close()
+    trigger.focus({ preventScroll: true })
+  }
+  useLayoutEffect(() => {
+    options.current?.querySelector<HTMLButtonElement>('[aria-checked=true]')?.focus({ preventScroll: true })
+  }, [])
+  return (
+    <div
+      ref={options}
+      id="channel-options"
+      role="menu"
+      aria-label={tr('声道模式')}
+      onKeyDown={(e) => {
+        if (e.key === 'Tab') return dismiss()
+        e.stopPropagation()
+        if (e.key === 'Escape') return dismiss()
+        const buttons = Array.from(e.currentTarget.querySelectorAll('button'))
+        const i = buttons.indexOf(e.target as HTMLButtonElement)
+        const next: Record<string, number> = {
+          ArrowDown: (i + 1) % buttons.length,
+          ArrowUp: (i + buttons.length - 1) % buttons.length,
+          Home: 0,
+          End: buttons.length - 1,
+        }
+        if (Object.hasOwn(next, e.key)) {
+          e.preventDefault()
+          buttons[next[e.key]].focus()
+        }
+      }}
+    >
+      {channelModes.map((mode) => (
+        <button
+          key={mode}
+          className="menu-row"
+          role="menuitemradio"
+          tabIndex={-1}
+          data-mode={mode}
+          data-hint={modeDescription(mode)}
+          aria-checked={mode === n.channelMode}
+          onClick={() => {
+            if (mode !== n.channelMode) updateNode(n.id, { channelMode: mode })
+            dismiss()
+          }}
+        >
+          {mode === 'auto' ? labels.auto : modeName(mode)}
+          {(mode === 'left' || mode === 'right') && <small>{labels[mode]}</small>}
+          {mode === n.channelMode && <Check />}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 export function Menus() {
   const s = useStudio()
   const m = s.menu
@@ -513,17 +572,30 @@ export function Menus() {
     const position = () => {
       const w = node.offsetWidth,
         h = node.offsetHeight
-      node.style.left = Math.max(8, Math.min(m.x, innerWidth - w - 8)) + 'px'
-      node.style.top = Math.max(8, Math.min(m.y, innerHeight - h - 8)) + 'px'
+      const trigger = m.kind === 'channels' && m.trigger.getBoundingClientRect()
+      const x = trigger ? trigger.right - w : m.x
+      const y = trigger
+        ? trigger.bottom + h + 12 > innerHeight
+          ? trigger.top - h - 5
+          : trigger.bottom + 5
+        : m.y
+      node.style.left = Math.max(8, Math.min(x, innerWidth - w - 8)) + 'px'
+      node.style.top = Math.max(8, Math.min(y, innerHeight - h - 8)) + 'px'
     }
     position()
     const observer = new ResizeObserver(position)
     observer.observe(node)
-    return () => observer.disconnect()
+    window.addEventListener('resize', position)
+    return () => {
+      window.removeEventListener('resize', position)
+      observer.disconnect()
+    }
   }, [m])
   useEffect(() => {
     const outside = (e: Event) => {
-      if (el.current?.contains(e.target as Element) || !read().menu) return
+      const menu = read().menu
+      if (!menu || el.current?.contains(e.target as Element)) return
+      if (menu.kind === 'channels' && menu.trigger.contains(e.target as Element)) return
       // Dismissing on pointerdown unmounts the number field before its
       // normal blur. Commit that edit before opening another panel.
       const focused = document.activeElement
@@ -544,6 +616,10 @@ export function Menus() {
         return <Health />
       case 'connections':
         return <Connections />
+      case 'channels': {
+        const n = nodeOf(s.scene, m.node)
+        return n && <ChannelMenu node={n} trigger={m.trigger} />
+      }
       case 'plugins':
         return <SearchEffects node={m.node} replace={m.replace} />
       case 'context':
@@ -596,7 +672,12 @@ export function Menus() {
     }
   }
   return (
-    <div ref={el} role="dialog" className={'popover ' + m.kind} key={m.kind}>
+    <div
+      ref={el}
+      role={m.kind === 'channels' ? undefined : 'dialog'}
+      className={'popover ' + m.kind}
+      key={m.kind}
+    >
       {content()}
     </div>
   )
@@ -631,7 +712,13 @@ export function Dialog() {
       >
         <h3>
           {d.title}
-          <button type="button" className="icon" onClick={close}>
+          <button
+            type="button"
+            className="icon"
+            aria-label={tr('关闭')}
+            data-hint={tr('关闭')}
+            onClick={close}
+          >
             <X size={15} />
           </button>
         </h3>

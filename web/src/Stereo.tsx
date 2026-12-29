@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useEffect, useId, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
-import { createPortal } from 'react-dom'
+import { useEffect, useRef } from 'react'
 import { ArrowLeftRight, CircleSlash2 } from 'lucide-react'
 import { mini, send } from './bridge'
 import { tr } from './i18n'
@@ -14,7 +13,7 @@ export function MixerSwitch({ node: n }: { node: Track }) {
       className="mixer-switch"
       aria-label={tr('{0} 混音器处理', nameOf(n))}
       aria-pressed={!n.bypass}
-      title={
+      data-hint={
         n.bypass
           ? tr('直通中 · 点击恢复混音器处理')
           : tr('直通整个混音器 · 跳过插件、声相和推子增益，静音保持有效')
@@ -30,66 +29,6 @@ export function MixerSwitch({ node: n }: { node: Track }) {
 
 type Dial = 'pan' | 'width'
 
-// The canvas is transformed and clipped. Keep readouts at desktop scale,
-// outside the card, and anchored while the dial captures the pointer.
-function useHint(label: string, value: string, detail?: string) {
-  const id = useId()
-  const [anchor, setAnchor] = useState<HTMLElement>()
-  const hint = useRef<HTMLDivElement>(null)
-  const show = (e: SyntheticEvent<HTMLElement>) => setAnchor(e.currentTarget)
-  const hide = () => setAnchor(undefined)
-  useLayoutEffect(() => {
-    const el = hint.current
-    if (!anchor || !el) return
-    const box = anchor.getBoundingClientRect()
-    const left = box.left + (box.width - el.offsetWidth) / 2
-    const above = box.top - el.offsetHeight - 8
-    el.style.left = Math.max(8, Math.min(left, innerWidth - el.offsetWidth - 8)) + 'px'
-    el.style.top = (above < 8 ? box.bottom + 8 : above) + 'px'
-  })
-  useEffect(() => {
-    if (!anchor) return
-    // Keyboard focus can remain on a dial while the user hovers a
-    // different card. Only keep a readout for the current interaction.
-    const outside = (event: Event) => {
-      if (event.target instanceof Node && !anchor.contains(event.target)) hide()
-    }
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') hide()
-    }
-    const controller = new AbortController()
-    const { signal } = controller
-    window.addEventListener('pointermove', outside, { capture: true, signal })
-    window.addEventListener('focusin', outside, { capture: true, signal })
-    window.addEventListener('keydown', escape, { signal })
-    window.addEventListener('blur', hide, { signal })
-    window.addEventListener('resize', hide, { signal })
-    return () => controller.abort()
-  }, [anchor])
-  const events = {
-    'aria-describedby': anchor ? id : undefined,
-    onPointerEnter: show,
-    onPointerLeave: hide,
-    onFocus: (e: SyntheticEvent<HTMLElement>) => {
-      if (e.currentTarget.matches(':focus-visible')) show(e)
-    },
-    onBlur: hide,
-  }
-  const tooltip =
-    anchor &&
-    createPortal(
-      <div className="control-hint" ref={hint} id={id} role="tooltip">
-        <div>
-          <strong>{label}</strong>
-          <code>{value}</code>
-        </div>
-        {detail && <small>{detail}</small>}
-      </div>,
-      document.body,
-    )
-  return { events, tooltip, show }
-}
-
 function changeDial(id: string, control: Dial, value: number, key?: string) {
   const next = Math.min(100, Math.max(-100, Math.round(value)))
   if (nodeOf(read().scene, id)?.[control] !== next)
@@ -102,13 +41,10 @@ function Knob({ node: n, control }: { node: Track; control: Dial }) {
   const label = pan ? tr('声相') : tr('立体声宽度')
   const direction = pan ? (v < 0 ? 'L ' : 'R ') : v < 0 ? '−' : '+'
   const value = v ? direction + Math.abs(v) + '%' : (pan ? tr('居中') : tr('原始宽度')) + ' 0%'
-  const hint = useHint(
-    label,
-    value,
-    [pan ? tr('下调偏左，上调偏右') : tr('下调分离，上调合并'), tr('拖动或滚轮 · Ctrl 微调 · 双击复位')].join(
-      '\n',
-    ),
-  )
+  const detail = [
+    pan ? tr('下调偏左，上调偏右') : tr('下调分离，上调合并'),
+    tr('拖动或滚轮 · Ctrl 微调 · 双击复位'),
+  ].join('\n')
   const el = useRef<HTMLDivElement>(null)
   const drag = useRef<{ id: number; y: number; value: number; key: string } | null>(null)
   useEffect(() => {
@@ -135,10 +71,11 @@ function Knob({ node: n, control }: { node: Track; control: Dial }) {
       aria-valuetext={value}
       aria-orientation="vertical"
       tabIndex={0}
-      {...hint.events}
+      data-hint={label}
+      data-hint-value={value}
+      data-hint-detail={detail}
       onPointerDown={(e) => {
         if (e.button !== 0 || drag.current) return
-        hint.show(e)
         drag.current = { id: e.pointerId, y: e.clientY, value: v, key: crypto.randomUUID() }
         e.currentTarget.setPointerCapture(e.pointerId)
       }}
@@ -166,7 +103,6 @@ function Knob({ node: n, control }: { node: Track; control: Dial }) {
         }
         if (Object.hasOwn(values, e.key)) {
           e.preventDefault()
-          hint.show(e)
           changeDial(id, control, values[e.key])
         }
       }}
@@ -193,14 +129,11 @@ function Knob({ node: n, control }: { node: Track; control: Dial }) {
           />
         </svg>
       </span>
-      {hint.tooltip}
     </div>
   )
 }
 
 export function StereoControls({ node: n }: { node: Track }) {
-  const swap = useHint(tr('左右声道互换'), n.swap ? tr('已开启') : tr('已关闭'))
-  const invert = useHint(tr('极性反转（相位反转）'), n.invert ? tr('已开启') : tr('已关闭'))
   return (
     <div className="stereo-controls">
       <Knob node={n} control="pan" />
@@ -208,7 +141,8 @@ export function StereoControls({ node: n }: { node: Track }) {
       <button
         className="swap"
         aria-pressed={n.swap}
-        {...swap.events}
+        data-hint={tr('左右声道互换')}
+        data-hint-value={n.swap ? tr('已开启') : tr('已关闭')}
         aria-label={nameOf(n) + ' ' + tr('左右声道互换')}
         onClick={() => updateNode(n.id, { swap: !n.swap })}
       >
@@ -217,14 +151,13 @@ export function StereoControls({ node: n }: { node: Track }) {
       <button
         className="invert"
         aria-pressed={n.invert}
-        {...invert.events}
+        data-hint={tr('极性反转（相位反转）')}
+        data-hint-value={n.invert ? tr('已开启') : tr('已关闭')}
         aria-label={nameOf(n) + ' ' + tr('极性反转')}
         onClick={() => updateNode(n.id, { invert: !n.invert })}
       >
         <CircleSlash2 size={15} aria-hidden="true" />
       </button>
-      {swap.tooltip}
-      {invert.tooltip}
     </div>
   )
 }

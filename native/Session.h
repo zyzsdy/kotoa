@@ -8,7 +8,7 @@ Graph parseScene(const Value& scene);
 
 class Session {
   public:
-    Session(File root, Send deliver, bool safeMode = false, bool autoConnect = true);
+    Session(File root, Send deliver, bool safeMode = false, bool autoConnect = true, DeviceAccess io = {});
     ~Session();
     void command(const Value& msg);
     bool flush();
@@ -25,7 +25,12 @@ class Session {
   private:
     Value connectionState(bool panic) const;
     bool saveState(const Value& connections);
-    void sync(const Value& scene, bool force, int tx);
+    struct PreparedScene {
+        std::shared_ptr<Plan> plan;
+        bool visited = false;
+    };
+    PreparedScene& prepare(const Id& id, const Graph& graph, bool force);
+    void sync(const Value& scene, bool force, int tx, const Id& copyFrom = {});
     void snapshot(int tx);
     void meters();
     void process(std::stop_token stop);
@@ -36,6 +41,7 @@ class Session {
     Plugins plugins;
     Engine engine;
     Devices devices;
+    std::map<Id, PreparedScene> scenes;
     Plan* plan = nullptr;
     Value last;
     Id sceneId;

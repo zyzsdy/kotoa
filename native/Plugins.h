@@ -38,7 +38,7 @@ class Plugins {
     void closeAll();
     bool save(Plan* plan, const Id& scene);
     void deleteStates(const Id& scene, const Graph& graph);
-    void copyStates(const Id& from, const Id& to, const Graph& graph);
+    bool copyStates(const Id& from, const Id& to, const Graph& graph);
     std::unique_ptr<Effect> create(Slot& slot, int rate, int channels, const Id& scene);
     void catalog();
     void scan();

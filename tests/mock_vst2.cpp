@@ -11,6 +11,7 @@ static_assert(sizeof(MidiKeyName) >= 8 + kVstMaxNameLen);
 static_assert(sizeof(VstTimeInfo) == 88 && offsetof(VstTimeInfo, flags) == 84);
 
 namespace {
+int instances = 0, preparations = 0, loads = 0;
 constexpr int shellId = 0x4b746761;
 constexpr int firstId = 0x4b746731;
 constexpr int secondId = 0x4b746732;
@@ -29,6 +30,9 @@ VstIntPtr dispatch(AEffect* effect, int opcode, int index, VstIntPtr size, void*
     switch (opcode) {
     case effClose:
         delete &state;
+        return 1;
+    case effMainsChanged:
+        if (size) ++preparations;
         return 1;
     case effGetVstVersion:
         return 2400;
@@ -62,6 +66,7 @@ VstIntPtr dispatch(AEffect* effect, int opcode, int index, VstIntPtr size, void*
         return sizeof(float);
     case effSetChunk:
         if (size != sizeof(float)) return 0;
+        ++loads;
         std::memcpy(&state.gain, data, sizeof(float));
         return 1;
     default:
@@ -70,9 +75,20 @@ VstIntPtr dispatch(AEffect* effect, int opcode, int index, VstIntPtr size, void*
 }
 } // namespace
 
+extern "C" __declspec(dllexport) int instanceCount() {
+    return instances;
+}
+extern "C" __declspec(dllexport) int prepareCount() {
+    return preparations;
+}
+extern "C" __declspec(dllexport) int stateLoadCount() {
+    return loads;
+}
+
 extern "C" __declspec(dllexport) AEffect* VSTPluginMain(audioMasterCallback host) {
     if (!host || host(nullptr, audioMasterVersion, 0, 0, nullptr, 0) < 2400) return nullptr;
     auto* gain = new Gain;
+    ++instances;
     gain->host = host;
     auto& api = gain->api;
     api.magic = kEffectMagic;

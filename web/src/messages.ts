@@ -390,9 +390,9 @@ export const messages: Record<string, [string, string]> = {
   还没有目的地: ['No outputs yet', '出力がありません'],
   拖动贴边: ['Drag to dock', 'ドラッグして端に固定'],
   切换横竖方向: ['Switch orientation', '縦横を切り替え'],
-  ' · 滚轮调节 · Shift 0.2 dB · Ctrl 0.05 dB': [
-    ' · Scroll to adjust · Shift 0.2 dB · Ctrl 0.05 dB',
-    ' · ホイールで調整 · Shift 0.2 dB · Ctrl 0.05 dB',
+  '滚轮调节 · Shift 0.2 dB · Ctrl 0.05 dB': [
+    'Scroll to adjust · Shift 0.2 dB · Ctrl 0.05 dB',
+    'ホイールで調整 · Shift 0.2 dB · Ctrl 0.05 dB',
   ],
   总静音: ['Mute all', '全消音'],
   恢复: ['Restore', '解除'],
@@ -788,11 +788,6 @@ export const messages: Record<string, [string, string]> = {
   已移除插件: ['Plug-in removed', 'プラグインを削除しました'],
   已替换插件: ['Plug-in replaced', 'プラグインを交換しました'],
   '混音器 ': ['Mixer ', 'ミキサー '],
-  '切换场景？': ['Switch scene?', 'シーンを切り替えますか？'],
-  '当前输出将切换到「{0}」。新接入设备保留安全静音。': [
-    'Switch output to “{0}”. New devices stay muted until confirmed.',
-    '出力を「{0}」に切り替えます。新しいデバイスは確認までミュートされます。',
-  ],
   '插件 {0} 后': ['After FX {0}', 'FX {0} の後'],
   '已断开关联侧链或取点（{0} 条）': [
     'Disconnected sidechains or taps ({0})',
@@ -807,7 +802,6 @@ export const messages: Record<string, [string, string]> = {
     'Interface error. All audio connections stopped.',
     '画面のエラーによりすべての音声接続を停止しました。',
   ],
-  切换场景: ['Switch scene', '切り替える'],
   '场景尚未安全保存，无法删除': [
     'Wait until the scene is saved before deleting',
     'シーンを保存してから削除してください',
@@ -1024,6 +1018,14 @@ export const messages: Record<string, [string, string]> = {
   '设备连接记录损坏，请逐路确认': [
     'Saved connections are damaged. Reconnect each device.',
     '接続記録が破損しています。各デバイスを確認してください。',
+  ],
+  '无法复制插件状态，已保留原场景': [
+    'Could not copy the plug-in states. The original scene is still active.',
+    'プラグイン状態を複製できません。元のシーンを維持しています。',
+  ],
+  '部分插件状态无法保存，请检查用户目录': [
+    'Some plug-in states could not be saved. Check the user folder.',
+    '一部のプラグイン状態を保存できません。ユーザーフォルダーを確認してください。',
   ],
   '扫描目录配置损坏，请在全局设置中重新选择': [
     'Scan folder settings are damaged. Choose folders again in Settings.',

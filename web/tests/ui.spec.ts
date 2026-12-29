@@ -82,8 +82,8 @@ test('trace, detect an echo, delete and undo without adding sidechain as audible
 test('lock protects topology and retained history, gain and panic are still available', async ({
   page: p,
 }) => {
-  await p.locator('button[title="锁定路由"]').click()
-  await expect(p.getByTitle('添加节点', { exact: true })).toBeDisabled()
+  await p.getByRole('button', { name: '锁定路由', exact: true }).click()
+  await expect(p.getByRole('button', { name: '添加节点', exact: true })).toBeDisabled()
   await expect(node(p, 'voice').locator('.out')).toBeDisabled()
   await p.keyboard.press('Delete')
   await expect(node(p, 'music')).toHaveCount(1)
@@ -104,7 +104,7 @@ test('lock protects topology and retained history, gain and panic are still avai
   await p.getByText('确认恢复', { exact: true }).click()
   await p.locator('.dest-monitor').nth(1).locator('button').first().click()
   await expect(p.locator('.trace-bar')).toContainText('麦克风')
-  await expect(p.getByTitle('添加节点', { exact: true })).toBeDisabled()
+  await expect(p.getByRole('button', { name: '添加节点', exact: true })).toBeDisabled()
 })
 test('feedback via sidechain is rejected with path', async ({ page: p }) => {
   await drag(p, node(p, 'music').locator('.out'), node(p, 'voice').locator('.input'))
@@ -141,8 +141,65 @@ test('plugin rack reorders, bypasses and disconnects by instance ID, undo restor
   await p.keyboard.press('Control+z')
   await expect(wire(p, 'voice-music')).toHaveCount(1)
 })
+test('rack preview follows the pointer, shows a real insertion gap and cancels without an edit', async ({
+  page: p,
+}) => {
+  const card = node(p, 'voice')
+  const slots = card.locator('.slot-list > .slot')
+  const store = () => p.evaluate(() => localStorage.getItem('kotoa.scenes.v1'))
+  const initial = await store()
+  const name = await slots.first().locator('.slot-label').textContent()
+  const ghost = p.locator('.slot-ghost')
+  const gap = card.locator('.slot-drop')
+  const lift = async () => {
+    await slots.evaluateAll(async (rows) => {
+      await Promise.all(rows.flatMap((row) => row.getAnimations().map((a) => a.finished)))
+    })
+    const grip = await center(slots.first().locator('.drag-grip'))
+    const last = await center(slots.last())
+    await p.mouse.move(grip.x, grip.y)
+    await p.mouse.down()
+    await p.mouse.move(last.x, last.y, { steps: 6 })
+    await expect(slots).toHaveCount(1)
+    await expect(ghost).toHaveCount(1)
+    await expect(ghost).toContainText(name!)
+    await expect(ghost).toHaveCSS('pointer-events', 'none')
+    await expect(gap).toHaveCSS('border-top-style', 'dashed')
+    await expect.poll(async () => (await center(gap)).y).toBeCloseTo(last.y, 0)
+    expect((await ghost.boundingBox())!.x).toBeGreaterThan(last.x)
+    expect(await store()).toBe(initial)
+    return last
+  }
+  const point = await lift()
+  await p.mouse.move(point.x + 220, point.y)
+  await expect(gap).toHaveCount(0)
+  await expect(ghost).toBeVisible()
+  await p.mouse.up()
+  await expect(ghost).toHaveCount(0)
+  await expect(slots).toHaveCount(2)
+  await lift()
+  await p.keyboard.press('Escape')
+  await expect(ghost).toHaveCount(0)
+  await p.mouse.up()
+  await expect(slots.first()).toContainText(name!)
+  await expect(node(p, 'music')).toHaveClass(/selected/)
+  expect(await store()).toBe(initial)
+  await p.mouse.move(point.x, point.y)
+  const scale = (await card.boundingBox())!.width
+  await p.keyboard.down('Control')
+  await p.mouse.wheel(0, 240)
+  await p.keyboard.up('Control')
+  await expect.poll(async () => (await card.boundingBox())!.width).toBeLessThan(scale)
+  await lift()
+  await p.mouse.up()
+  await expect(slots.last()).toContainText(name!)
+  await expect(gap).toHaveCount(0)
+  await p.keyboard.press('Control+z')
+  await expect(slots.first()).toContainText(name!)
+})
+
 test('can add a duplicate endpoint, isolate delete, and persist state across reload', async ({ page: p }) => {
-  await p.getByTitle('添加节点', { exact: true }).click()
+  await p.getByRole('button', { name: '添加节点', exact: true }).click()
   await p.getByText('虚拟 / OBS', { exact: true }).click()
   await p.locator('.popover').getByText('OBS 1', { exact: true }).click()
   await expect(p.locator('.references')).toHaveCount(2)
@@ -217,11 +274,11 @@ test('build a split mix from an empty scene and inspect both endpoints', async (
   await p.getByText('新建场景', { exact: true }).click()
   await p.getByRole('dialog').locator('input').fill('双路验证')
   await p.getByText('确定', { exact: true }).click()
-  await p.getByTitle('音频连接与虚拟后端').click()
+  await p.locator('footer button[data-hint="音频连接与虚拟后端"]').click()
   await p.getByRole('button', { name: /Kotoa 测试驱动/ }).click()
   await p.keyboard.press('Escape')
   for (const name of ['Kotoa Play 1', '新建混音器', 'Kotoa Mic 1', 'Kotoa Mic 2']) {
-    await p.getByTitle('添加节点', { exact: true }).click()
+    await p.getByRole('button', { name: '添加节点', exact: true }).click()
     if (name !== '新建混音器') await p.getByText('虚拟 / OBS', { exact: true }).click()
     await p.locator('.popover').getByText(name, { exact: true }).click()
   }
@@ -231,7 +288,7 @@ test('build a split mix from an empty scene and inspect both endpoints', async (
   await drag(p, source.locator('.out'), strip.locator('.input'))
   for (const output of await outputs.all()) await drag(p, strip.locator('.out'), output.locator('.input'))
   await expect(p.locator('[data-wire]')).toHaveCount(3)
-  await p.getByTitle('一键整理', { exact: true }).click()
+  await p.getByRole('button', { name: '一键整理', exact: true }).click()
   for (const output of await outputs.all()) {
     await output.locator('.trace-button').click()
     await expect(p.locator('.trace-bar')).toContainText('1 个来源（Kotoa Play 1）')
@@ -239,20 +296,33 @@ test('build a split mix from an empty scene and inspect both endpoints', async (
   }
 })
 
-test('box select, group move, undo, and zoom about the pointer', async ({ page: p }) => {
-  await p.getByTitle('关闭检查器').click()
+test('pan on blank space, Ctrl+click multi-select, move, undo and zoom around the pointer', async ({
+  page: p,
+}) => {
+  await p.getByRole('button', { name: '关闭检查器' }).click()
   await expect(p.locator('.inspector')).toHaveCount(0)
   await p.evaluate(
     () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
   )
   const a = node(p, 'usb'),
     b = node(p, 'player')
-  const start = (await a.boundingBox())!,
-    end = (await b.boundingBox())!
-  await p.mouse.move(start.x - 13, start.y - 10)
+  const start = (await a.boundingBox())!
+  const blank = { x: start.x - 15, y: start.y - 10 }
+  await p.mouse.move(blank.x, blank.y)
   await p.mouse.down()
-  await p.mouse.move(end.x + end.width - 10, end.y + end.height - 8, { steps: 12 })
+  await p.mouse.move(blank.x + 68, blank.y + 47, { steps: 12 })
   await p.mouse.up()
+  await expect(p.locator('.node.selected')).toHaveCount(0)
+  const moved = (await a.boundingBox())!
+  expect(moved.x - start.x).toBeCloseTo(68)
+  expect(moved.y - start.y).toBeCloseTo(47)
+  await a.locator('.node-name').click()
+  const toggle = () => b.locator('.node-name').click({ modifiers: ['Control'] })
+  await toggle()
+  await expect(p.locator('.node.selected')).toHaveCount(2)
+  await toggle()
+  await expect(p.locator('.node.selected')).toHaveCount(1)
+  await toggle()
   await expect(p.locator('.node.selected')).toHaveCount(2)
   const before = [await center(a), await center(b)]
   const name = await center(a.locator('.node-name'))
@@ -265,8 +335,20 @@ test('box select, group move, undo, and zoom about the pointer', async ({ page: 
   expect((await center(b)).x - before[1].x).toBeCloseTo(delta, 1)
   await p.keyboard.press('Control+z')
   expect((await center(a)).x).toBeCloseTo(before[0].x, 1)
+  const end = (await b.boundingBox())!
+  const world = () => p.locator('.world').evaluate((el) => getComputedStyle(el).transform)
+  const view = await world()
+  await p.mouse.move(blank.x, blank.y)
+  await p.mouse.wheel(0, -120)
   await p.mouse.move(before[1].x, before[1].y)
   await p.mouse.wheel(0, -120)
+  await p.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  )
+  expect(await world()).toBe(view)
+  await p.keyboard.down('Control')
+  await p.mouse.wheel(0, -120)
+  await p.keyboard.up('Control')
   await expect.poll(async () => (await b.boundingBox())!.width).toBeGreaterThan(end.width)
   expect((await center(b)).x).toBeCloseTo(before[1].x, 0)
 })

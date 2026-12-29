@@ -1,4 +1,5 @@
 import { tr, hostText } from './i18n'
+import { iconHint } from './Tooltip'
 import { modeDescription } from './builtins'
 import {
   ArrowRight,
@@ -214,14 +215,14 @@ function RackPanel({ node: n }: { node: Track }) {
             <div className="flex">
               <button
                 className={'power ' + (p.bypass ? 'bypassed' : '')}
-                title={p.bypass ? tr('启用') : tr('旁通')}
+                {...iconHint(p.bypass ? tr('启用') : tr('旁通'))}
                 onClick={() => bypass(n.id, p.id)}
               >
                 <i />
               </button>
               <button
                 className="inspect-name"
-                title={nameOf(p)}
+                data-hint={nameOf(p)}
                 onClick={(e) => openEffect(n, p.id, e.currentTarget)}
               >
                 {i + 1}. {nameOf(p)}
@@ -231,7 +232,7 @@ function RackPanel({ node: n }: { node: Track }) {
               </button>
               <button
                 className="icon"
-                title={tr('插件操作')}
+                {...iconHint(tr('插件操作'))}
                 onClick={(e) => menu({ kind: 'context', node: n.id, slot: p.id }, e.currentTarget)}
               >
                 <MoreHorizontal size={14} />
@@ -587,11 +588,11 @@ export function Inspector() {
           <small>{n ? type + tr(' · 已选中') : w?.plugin ? tr('插件侧链') : tr('主路信号')}</small>
         </div>
         {n && (
-          <button className="icon" disabled={locked(s)} onClick={() => rename(n)} title={tr('重命名')}>
+          <button className="icon" disabled={locked(s)} onClick={() => rename(n)} {...iconHint(tr('重命名'))}>
             <PencilLine size={14} />
           </button>
         )}
-        <button className="icon close" title={tr('关闭检查器')} onClick={() => select([])}>
+        <button className="icon close" {...iconHint(tr('关闭检查器'))} onClick={() => select([])}>
           <X size={16} />
         </button>
       </header>

@@ -11,6 +11,7 @@ import {
   type ParamSpec,
 } from './builtins'
 import { tr, hostText } from './i18n'
+import { iconHint } from './Tooltip'
 import { formatOf, localFault, nameOf, type Slot, type Track } from './model'
 import { bypass, close, setEffectParams, useStudio } from './studio'
 import { tint } from './Controls'
@@ -75,7 +76,9 @@ function Parameter({
           aria-valuetext={value + ' ' + unit}
           onChange={(e) => set(e.currentTarget.valueAsNumber)}
           onDoubleClick={() => set(spec.initial)}
-          title={tr('双击复位')}
+          data-hint={label}
+          data-hint-value={value + ' ' + unit}
+          data-hint-detail={tr('双击复位')}
         />
       </label>
       <div className="param-number">
@@ -156,7 +159,7 @@ export function EffectSettings({ node: n, slot: p }: { node: Track; slot: Slot }
             {nameOf(n)} · {p.vendor} · {formatOf(p)}
           </small>
         </div>
-        <button className="icon" title={tr('关闭')} onClick={close}>
+        <button className="icon" {...iconHint(tr('关闭'))} onClick={close}>
           <X size={15} />
         </button>
       </div>

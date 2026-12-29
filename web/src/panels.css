@@ -338,6 +338,21 @@
 .popover.aux {
   width: 310px;
 }
+.popover.channels {
+  width: 174px;
+  padding: 5px;
+  border-radius: 10px;
+}
+.channels .menu-row[aria-checked='true'] {
+  background: color-mix(in srgb, var(--cyan) 12%, var(--surface));
+  color: var(--cyan);
+}
+.channels .menu-row[aria-checked='true'] svg {
+  color: inherit;
+}
+.channels .menu-row:focus-visible {
+  outline-offset: -2px;
+}
 .popover.plugins {
   width: 345px;
 }

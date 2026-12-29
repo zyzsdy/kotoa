@@ -1,8 +1,10 @@
 import { tr, hostText } from './i18n'
-import { useState, type PointerEvent } from 'react'
+import type { PointerEvent, RefObject } from 'react'
+import { createPortal } from 'react-dom'
+import { iconHint } from './Tooltip'
 import { ChevronDown, ChevronRight, GripVertical, Plus, TriangleAlert } from 'lucide-react'
 import { Format, Gain, Meter, Mute, Name, Pin, Fader, openEffect, tint } from './Controls'
-import { bypass, edit, locked, menu, updateNode, useStudio } from './studio'
+import { bypass, locked, menu, updateNode, useStudio } from './studio'
 import {
   nameOf,
   formatOf,
@@ -10,11 +12,12 @@ import {
   localFault,
   nodeOf,
   outgoing,
+  type Point,
   type Slot,
   type Tap,
   type Track,
 } from './model'
-import { mainInputs, rowY, size, spacing, tapY } from './geometry'
+import { mainInputs, rowY, size, slotPitch, spacing, tapY } from './geometry'
 import { MixerSwitch, StereoControls } from './Stereo'
 
 export type StartCable = (e: PointerEvent, n: Track, tap: Tap) => void
@@ -36,7 +39,7 @@ export function Jacks({ node: n, start }: { node: Track; start: StartCable }) {
       <button
         key={tap}
         className={'jack ' + (main ? 'out' : 'tap') + (active ? ' active' : '')}
-        title={label + tr(' · 拖出连线')}
+        data-hint={label + tr(' · 拖出连线')}
         disabled={disabled}
         aria-label={nameOf(n) + ' ' + label + tr('端口')}
         data-tap={tap}
@@ -51,7 +54,7 @@ export function Jacks({ node: n, start }: { node: Track; start: StartCable }) {
         <span
           className="jack input"
           data-input={n.id}
-          title={tr('主输入 · 多路信号求和')}
+          data-hint={tr('主输入 · 多路信号求和')}
           style={{ width: lines.length < 2 ? 14 : 24 + (lines.length - 1) * spacing(lines.length) }}
         >
           {lines.length > 1 &&
@@ -72,7 +75,7 @@ export function Jacks({ node: n, start }: { node: Track; start: StartCable }) {
               (n.bypass || p.bypass || s.faults[p.id] ? 'bypassed' : '')
             }
             data-aux={p.id}
-            title={nameOf(p) + tr(' · 侧链输入')}
+            data-hint={nameOf(p) + tr(' · 侧链输入')}
             style={{ top: rowY(n, i) }}
           />
         )
@@ -84,14 +87,12 @@ function EffectRow({
   node: n,
   slot: p,
   index,
-  over,
-  setOver,
+  ghost,
 }: {
   node: Track
   slot: Slot
   index: number
-  over: number
-  setOver: (i: number) => void
+  ghost?: SlotPreview
 }) {
   const s = useStudio()
   const connected = s.scene.wires.some((w) => w.plugin === p.id)
@@ -106,10 +107,19 @@ function EffectRow({
         (active ? 'sc ' : '') +
         (fault ? (missing ? 'missing ' : 'incompatible ') : '') +
         (s.editors.includes(p.id) || (s.menu?.kind === 'settings' && s.menu.slot === p.id) ? 'opened ' : '') +
-        (over === index ? 'over' : '')
+        (ghost ? 'slot-ghost' : '')
       }
-      data-slot={p.id}
-      data-index={index}
+      ref={ghost?.element}
+      data-slot={ghost ? undefined : p.id}
+      inert={!!ghost}
+      style={
+        ghost
+          ? {
+              transform: ghostOffset(ghost.pointer),
+              ...tint(n.color),
+            }
+          : { translate: `0 ${index * slotPitch}px` }
+      }
       onContextMenu={(e) => {
         e.preventDefault()
         e.stopPropagation()
@@ -119,35 +129,14 @@ function EffectRow({
       <button
         className="drag-grip"
         disabled={locked(s)}
-        title={tr('拖动以调整插件顺序')}
+        data-hint={tr('拖动以调整插件顺序')}
         aria-label={tr('移动 ') + nameOf(p)}
-        onPointerDown={(e) => {
-          if (e.button === 0) {
-            e.currentTarget.setPointerCapture(e.pointerId)
-            setOver(index)
-          }
-        }}
-        onPointerMove={(e) => {
-          if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
-          const el = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('[data-slot]')
-          if (el && el.closest('[data-node]')?.getAttribute('data-node') === n.id)
-            setOver(Number(el.dataset.index))
-        }}
-        onPointerUp={(e) => {
-          if (e.currentTarget.hasPointerCapture(e.pointerId) && over !== index && over >= 0)
-            edit((scene) => {
-              const rack = nodeOf(scene, n.id).slots
-              rack.splice(over, 0, rack.splice(index, 1)[0])
-            })
-          setOver(-1)
-        }}
-        onLostPointerCapture={() => setOver(-1)}
       >
         <GripVertical size={12} />
       </button>
       <button
         className="power"
-        title={p.bypass ? tr('启用') : tr('旁通')}
+        data-hint={p.bypass ? tr('启用') : tr('旁通')}
         aria-label={nameOf(p) + tr(' 旁通')}
         aria-pressed={p.bypass}
         onClick={() => bypass(n.id, p.id)}
@@ -156,7 +145,7 @@ function EffectRow({
       </button>
       <button
         className="slot-label"
-        title={hostText(fault) || [nameOf(p), p.vendor, formatOf(p)].filter(Boolean).join(' · ')}
+        data-hint={hostText(fault) || [nameOf(p), p.vendor, formatOf(p)].filter(Boolean).join(' · ')}
         onClick={(e) => openEffect(n, p.id, e.currentTarget)}
       >
         {fault && <TriangleAlert size={12} />}
@@ -166,7 +155,7 @@ function EffectRow({
       <button
         className="slot-tag"
         onClick={(e) => menu({ kind: 'context', node: n.id, slot: p.id }, e.currentTarget)}
-        title={tr('插件菜单')}
+        {...iconHint(tr('插件菜单'))}
       >
         {fault
           ? tr('旁通')
@@ -184,9 +173,20 @@ function EffectRow({
   )
 }
 
-export function Mixer({ node: n }: { node: Track }) {
+export type SlotPreview = {
+  slot: string
+  over: number
+  pointer: Point
+  element: RefObject<HTMLDivElement | null>
+}
+export function ghostOffset(pointer: Point) {
+  const x = pointer.x + 220 < innerWidth ? pointer.x + 14 : pointer.x - 214
+  const y = pointer.y + 46 < innerHeight ? pointer.y + 15 : pointer.y - 40
+  return `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`
+}
+export function Mixer({ node: n, preview }: { node: Track; preview?: SlotPreview }) {
   const s = useStudio()
-  const [over, setOver] = useState(-1)
+  const picked = preview && n.slots.find((p) => p.id === preview.slot)
   const add = (el: HTMLElement) => menu({ kind: 'plugins', node: n.id }, el)
   return (
     <>
@@ -200,7 +200,7 @@ export function Mixer({ node: n }: { node: Track }) {
         <button
           className="collapse icon"
           disabled={locked(s)}
-          title={n.collapsed ? tr('展开插件链') : tr('折叠插件链')}
+          {...iconHint(n.collapsed ? tr('展开插件链') : tr('折叠插件链'))}
           onClick={() => updateNode(n.id, { collapsed: !n.collapsed })}
         >
           {n.collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
@@ -208,17 +208,28 @@ export function Mixer({ node: n }: { node: Track }) {
       </div>
       {!n.collapsed && (
         <div
-          className={'rack ' + (!n.slots.length ? 'empty' : '')}
-          style={{ height: size(n).h - (n.compact ? 114 : 224) }}
+          className={'rack ' + (!n.slots.length ? 'empty' : preview ? 'reordering' : '')}
+          style={{ height: size(n).h - (n.compact ? 114 : 218) }}
         >
-          {n.slots.map((p, i) => (
-            <EffectRow key={p.id} node={n} slot={p} index={i} over={over} setOver={setOver} />
-          ))}
+          {!!n.slots.length && (
+            <div className="slot-list" style={{ height: slotPitch * n.slots.length - 3 }}>
+              {n.slots.map((p, i) =>
+                p === picked ? null : <EffectRow key={p.id} node={n} slot={p} index={i} />,
+              )}
+              {preview && preview.over >= 0 && (
+                <div className="slot-drop" style={{ top: slotPitch * preview.over }} />
+              )}
+            </div>
+          )}
+          {preview &&
+            picked &&
+            createPortal(<EffectRow node={n} slot={picked} index={0} ghost={preview} />, document.body)}
           {!n.slots.length && !n.compact && <span>{tr('无效果器')}</span>}
           <button
             className={'add-effect ' + (n.compact && n.slots.length ? 'tiny' : '')}
             disabled={locked(s)}
             aria-label={nameOf(n) + tr(' 添加插件')}
+            data-hint={n.compact && n.slots.length ? tr('添加插件') : undefined}
             onClick={(e) => add(e.currentTarget)}
           >
             <Plus size={12} />
