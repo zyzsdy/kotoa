@@ -1,9 +1,42 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, test, type Page } from '@playwright/test'
-import { newNode, template, type Scene } from '../src/model'
+import { newNode, newScene, slotFor, stock, template, type Scene } from '../src/model'
 
 const live = (p: Page) => p.getByText('直播控台', { exact: true }).click()
 const scene = (p: Page) => p.evaluate(() => JSON.parse(localStorage.getItem('kotoa.scenes.v1')!)[0] as Scene)
+
+test('live order follows the canvas rows until a manual reorder', async ({ page: p }) => {
+  const mix = newScene('测试')
+  mix.nodes = [
+    newNode('mixer', '母带', { x: 512, y: 528, compact: true }),
+    newNode('mixer', '音频原声', {
+      x: 640,
+      y: 162,
+      slots: [slotFor(stock[0]), slotFor(stock[1]), slotFor(stock[3])],
+    }),
+    newNode('mixer', '激励', { x: 896, y: 176 }),
+    newNode('mixer', '混响2', { x: 352, y: 176 }),
+    newNode('mixer', '混响1', { x: 96, y: 176 }),
+  ]
+  await p.addInitScript((s) => {
+    if (!localStorage.getItem('kotoa.scenes.v1')) localStorage.setItem('kotoa.scenes.v1', JSON.stringify([s]))
+  }, mix)
+  await p.goto('/')
+  await live(p)
+  const names = p.locator('.live-card .node-name')
+  const initial = ['混响1', '混响2', '音频原声', '激励', '母带']
+  await expect(names).toHaveText(initial)
+  expect(await scene(p)).toEqual(mix)
+  await p.locator('.live-grip').last().press('ArrowLeft')
+  const moved = ['混响1', '混响2', '音频原声', '母带', '激励']
+  await expect(names).toHaveText(moved)
+  await p.keyboard.press('Control+z')
+  await expect(names).toHaveText(initial)
+  await p.keyboard.press('Control+y')
+  await p.reload()
+  await live(p)
+  await expect(names).toHaveText(moved)
+})
 
 test('a live drag commits once, preserves routing and survives reload', async ({ page: p }) => {
   await p.goto('/')
@@ -38,7 +71,7 @@ test('a live drag commits once, preserves routing and survives reload', async ({
 
 test('dragging near the edge scrolls to mixers beyond the viewport', async ({ page: p }) => {
   const many = template()
-  for (let i = 1; i <= 4; i++) many.nodes.push(newNode('mixer', 'Bus ' + i))
+  for (let i = 1; i <= 4; i++) many.nodes.push(newNode('mixer', 'Bus ' + i, { x: 736 + i * 320, y: 176 }))
   await p.addInitScript((s) => localStorage.setItem('kotoa.scenes.v1', JSON.stringify([s])), many)
   await p.setViewportSize({ width: 1016, height: 672 })
   await p.goto('/')

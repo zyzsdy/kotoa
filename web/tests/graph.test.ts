@@ -4,6 +4,7 @@ import {
   feedbackPath,
   impact,
   newNode,
+  newScene,
   nodeOf,
   removePlugin,
   slotFor,
@@ -14,7 +15,7 @@ import {
   trace,
   type Wire,
 } from '../src/model'
-import { align, arrange, bounds, cable, input, magnet, output, size } from '../src/geometry'
+import { align, arrange, bounds, cable, input, magnet, orderedMixers, output, size } from '../src/geometry'
 
 describe('routing', () => {
   it('templates are valid, fixed IDs are stable per scene', () => {
@@ -136,6 +137,46 @@ describe('routing', () => {
 })
 
 describe('layout', () => {
+  it('reads each canvas row left to right across different mixer heights and alignments', () => {
+    const scene = newScene('Live')
+    const full = newNode('mixer', 'Full', { x: 368, y: 32 })
+    const compact = newNode('mixer', 'Compact', { x: 48, compact: true })
+    const lower = newNode('mixer', 'Lower', { x: 0, y: 384 })
+    scene.nodes = [lower, full, compact]
+    const difference = size(full).h - size(compact).h
+    for (const offset of [0, difference / 2, difference]) {
+      compact.y = full.y + offset
+      expect(orderedMixers(scene)).toEqual([compact, full, lower])
+    }
+    compact.y = 768
+    expect(orderedMixers(scene)).toEqual([full, lower, compact])
+    expect(scene.nodes).toEqual([lower, full, compact])
+  })
+
+  it('keeps manual ranks before new mixers and does not chain small vertical offsets across rows', () => {
+    const scene = newScene('Live')
+    const first = newNode('mixer', 'First', { x: 640, y: 800, liveOrder: 0 })
+    const second = newNode('mixer', 'Second', { x: 96, y: 16, liveOrder: 1 })
+    const right = newNode('mixer', 'Right', { x: 640, y: 0 })
+    const left = newNode('mixer', 'Left', { x: 320, y: 24 })
+    const next = newNode('mixer', 'Next', { x: 0, y: 48 })
+    scene.nodes = [next, second, right, first, left]
+    expect(orderedMixers(scene)).toEqual([first, second, left, right, next])
+  })
+
+  it('keeps a shared center line together when another strip snaps to the top edge', () => {
+    const scene = newScene('Live')
+    const full = newNode('mixer', 'Full', { x: 320 })
+    const top = newNode('mixer', 'Top', { x: 640, compact: true })
+    const centered = newNode('mixer', 'Centered', {
+      x: 0,
+      y: (size(full).h - size(top).h) / 2,
+      compact: true,
+    })
+    scene.nodes = [top, full, centered]
+    expect(orderedMixers(scene)).toEqual([centered, full, top])
+  })
+
   it('places cascades below primary strips and no cards overlap', () => {
     const g = template()
     g.nodes.push(newNode('mixer', '总线', { id: 'extra' }))

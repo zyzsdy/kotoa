@@ -11,12 +11,49 @@ export const size = (n: Track) => {
 }
 export const midX = (n: Track) => n.x + size(n).w / 2
 export const midY = (n: Track) => n.y + size(n).h / 2
+
+const bottomY = (n: Track) => n.y + size(n).h
+const alignedEdges = (a: Track, b: Track) =>
+  Math.abs(a.y - b.y) <= GRID || Math.abs(bottomY(a) - bottomY(b)) <= GRID
+
+// Use a separate list so a display change never reorders the audio graph.
+export function orderedMixers(scene: Scene) {
+  const manual: Track[] = []
+  const automatic: Track[] = []
+  for (const n of scene.nodes) {
+    if (n.kind !== 'mixer') continue
+    if (n.liveOrder === undefined) automatic.push(n)
+    else manual.push(n)
+  }
+  manual.sort((a, b) => a.liveOrder! - b.liveOrder!)
+  automatic.sort((a, b) => midY(a) - midY(b) || a.y - b.y || a.x - b.x)
+
+  // Group centers first. Measure from the first center, not the previous one,
+  // so a series of small offsets cannot join separate rows.
+  const lines: Track[][] = []
+  for (const n of automatic) {
+    const line = lines.at(-1)
+    if (line && midY(n) - midY(line[0]) <= 2 * GRID) line.push(n)
+    else lines.push([n])
+  }
+
+  // Compact and regular cards can also snap together by their top or bottom.
+  // Merge whole lines to avoid splitting a center-aligned group.
+  const rows: Track[][] = []
+  for (const line of lines) {
+    const row = rows.at(-1)
+    if (row && line.some((n) => alignedEdges(row[0], n))) row.push(...line)
+    else rows.push(line)
+  }
+  return manual.concat(rows.flatMap((row) => row.sort((a, b) => a.x - b.x)))
+}
+
 export function bounds(nodes: Track[]) {
   if (!nodes.length) return { left: 0, top: 0, w: 1088, h: 808 }
   const left = Math.min(...nodes.map((n) => n.x)),
     top = Math.min(...nodes.map((n) => n.y))
   const right = Math.max(...nodes.map((n) => n.x + size(n).w))
-  const bottom = Math.max(...nodes.map((n) => n.y + size(n).h))
+  const bottom = Math.max(...nodes.map(bottomY))
   return { left: left - 65, top: top - 38, w: right - left + 130, h: bottom - top + 68 }
 }
 export function freePlace(n: Track, all: Track[]) {

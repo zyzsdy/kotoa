@@ -11,7 +11,8 @@ import {
   Pin,
 } from 'lucide-react'
 import { send, subscribeMeters } from './bridge'
-import { nameOf, dbText, localFault, orderedMixers, outgoing, trace, type Track } from './model'
+import { orderedMixers } from './geometry'
+import { nameOf, dbText, localFault, outgoing, trace, type Track } from './model'
 import { Fader, faderStep, Gain, guardState, Meter, Mute, Resume, tint, wheelDirection } from './Controls'
 import { bypass, moveLiveMixer, patch, toggleTrace, useStudio } from './studio'
 import { MixerSwitch } from './Stereo'

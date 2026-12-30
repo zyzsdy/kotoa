@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react'
 import { dispatch, listen, mini, native, send, type HostMessage, type SkippedModule } from './bridge'
 import { exportStorage, storageError } from './preferences'
 import { hostText, tr } from './i18n'
-import { arrange, freePlace, snap } from './geometry'
+import { arrange, freePlace, orderedMixers, snap } from './geometry'
 import { restore, sceneKey } from './sceneStore'
 import {
   checkScene,
@@ -12,7 +12,6 @@ import {
   newNode,
   newScene,
   nodeOf,
-  orderedMixers,
   removePlugin,
   rebind,
   nameOf,

@@ -163,11 +163,6 @@ export const layoutText = (c: Channels) => (c === 1 ? tr('单声道') : tr('立�
 export const dbText = (db: number) =>
   db <= -60 ? '−∞ dB' : (db > 0 ? '+' : '') + db.toFixed(Number.isInteger(db * 10) ? 1 : 2) + ' dB'
 export const limitDb = (db: number) => Math.max(-60, Math.min(12, Math.round(db * 10) / 10))
-// Keep the graph's node order intact. New mixers and older scenes use insertion order.
-export const orderedMixers = (scene: Scene) =>
-  scene.nodes
-    .filter((n) => n.kind === 'mixer')
-    .sort((a, b) => (a.liveOrder ?? Number.MAX_SAFE_INTEGER) - (b.liveOrder ?? Number.MAX_SAFE_INTEGER))
 export const nodeOf = (scene: Scene, id: string) => scene.nodes.find((n) => n.id === id)!
 export const outgoing = (scene: Scene, id: string) => scene.wires.filter((w) => w.from === id)
 export const incoming = (scene: Scene, id: string) => scene.wires.filter((w) => w.to === id)
