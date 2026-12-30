@@ -182,6 +182,20 @@
 .bypass-info {
   margin-bottom: 10px;
 }
+.inspector .wasapi-mode :is(.seg, select) {
+  width: min(174px, 63%);
+}
+.wasapi-mode select {
+  padding: 5px 8px;
+  font-size: 11px;
+}
+.wasapi-mode small {
+  display: block;
+  margin-top: 6px;
+  color: var(--sub);
+  font-size: 10.5px;
+  line-height: 1.55;
+}
 .hardware-format .device-channels {
   margin: 10px 0 7px;
   gap: 4px;

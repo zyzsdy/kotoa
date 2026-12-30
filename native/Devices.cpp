@@ -2,6 +2,7 @@
 #include "Devices.h"
 #include "Timing.h"
 #include "Banana.h"
+#include "Wasapi.h"
 #include <audioclient.h>
 #include <initguid.h>
 #include <mmdeviceapi.h>
@@ -127,8 +128,9 @@ std::vector<HardwareInfo> Devices::enumerate() {
     return result;
 }
 
-Port::Port(Id key, Kind type, std::atomic<bool>& emergency, const RenderClock* clock)
-    : id(std::move(key)), kind(type), fifo(clock ? &clock->externalFrames : nullptr), panic(emergency) {
+Port::Port(Id key, Kind type, std::atomic<bool>& emergency, RenderClock* clock)
+    : id(std::move(key)), kind(type), renderClock(clock), fifo(clock ? &clock->renderFrames : nullptr),
+      panic(emergency) {
     for (int i = 0; i < 8; ++i)
         if (virtualId(i) == id) index = i;
     for (int i = 1; i <= int(obslink::buses); ++i)
@@ -212,6 +214,9 @@ void Port::shutdown() {
     running = opening = false;
     ready = false;
     mixFormat = DeviceFormat{};
+    periodFrames = streamBits = 0;
+    floatingPoint = false;
+    streamLatencyUs = -1;
 }
 void Port::resume(HardwareInfo target) {
     if (opening || ready) return;
@@ -294,8 +299,16 @@ void Port::wasapi(std::stop_token stop, const HardwareInfo& target) {
                 EndpointRole::cableSend)
                 throw HRESULT(AUDCLNT_E_DEVICE_INVALIDATED);
         }
-        checked(device->Activate(__uuidof(IAudioClient), CLSCTX_INPROC_SERVER, nullptr,
-                                 reinterpret_cast<void**>(client.GetAddressOf())));
+        const auto activate = [&](IAudioClient** out) {
+            return device->Activate(__uuidof(IAudioClient), CLSCTX_INPROC_SERVER, nullptr,
+                                    reinterpret_cast<void**>(out));
+        };
+        if (exclusiveMs >= 0) {
+            if (isVirtual() || !target.canUseExclusive() || target.id != id || target.kind != kind)
+                throw HRESULT(E_INVALIDARG);
+            return runExclusiveWasapi(*this, stop, target.format.channels, activate);
+        }
+        checked(activate(client.GetAddressOf()));
         WAVEFORMATEX* mix = nullptr;
         checked(client->GetMixFormat(&mix));
         actual = {mix->nSamplesPerSec, mix->nChannels};
@@ -471,7 +484,30 @@ std::shared_ptr<Port> Devices::bind(const Id& id, Kind kind) {
     return port;
 }
 
-void Devices::activate(const Graph& graph, Backend mode, const Id& scene, AsioConfig config) {
+int Devices::exclusivePeriod(const Id& id) const {
+    return selected.contains(id) ? ports.at(id)->exclusiveMs : -1;
+}
+bool Devices::configureWasapi(const WasapiPeriods& exclusive) {
+    bool changed = false;
+    for (const auto& id : selected) {
+        if (!id.starts_with("capture:") && !id.starts_with("render:")) continue;
+        auto& port = *ports.at(id);
+        const auto it = exclusive.find(id);
+        const int ms = it == exclusive.end() ? -1 : it->second;
+        if (port.exclusiveMs == ms) continue;
+        // Undo, scene recall and host edits can change a running binding.
+        // Never transfer consent from shared to exclusive or vice versa.
+        port.shutdown();
+        port.exclusiveMs = ms;
+        port.failed = false;
+        port.startupError.clear();
+        changed = true;
+    }
+    return changed;
+}
+
+void Devices::activate(const Graph& graph, Backend mode, const Id& scene, AsioConfig config,
+                       const WasapiPeriods& exclusive) {
     std::set<Id> next;
     for (const auto& n : graph.nodes)
         if (n.kind != Kind::mixer) next.insert(n.device);
@@ -491,8 +527,9 @@ void Devices::activate(const Graph& graph, Backend mode, const Id& scene, AsioCo
             keep = recalled && recalled->open.contains(id);
             if (keep) {
                 const auto& binding = recalled->open.at(id);
-                keep = binding.endpoint == port.boundEndpoint && binding.pid == port.appPid &&
-                       binding.created == port.appBirth && matches(id, binding, mode);
+                keep = binding.exclusiveMs == port.exclusiveMs && binding.endpoint == port.boundEndpoint &&
+                       binding.pid == port.appPid && binding.created == port.appBirth &&
+                       matches(id, binding, mode);
             }
         }
         if (mode != backend) {
@@ -527,6 +564,7 @@ void Devices::activate(const Graph& graph, Backend mode, const Id& scene, AsioCo
         }))
         closeIdleBridge();
     selected = std::move(next);
+    configureWasapi(exclusive);
     activeScene = scene;
     live = true;
     if (recalled)
@@ -691,6 +729,8 @@ void Devices::resume(const Id& id) {
         auto it = std::find_if(hardware.begin(), hardware.end(), [&](auto& d) { return d.id == id; });
         if (it == hardware.end()) throw GraphError("设备或进程已断开");
         if (it->managed(backend)) throw GraphError("该端点由当前虚拟后端管理，请改用虚拟设备");
+        if (port->exclusiveMs >= 0 && (!it->canUseExclusive() || !validExclusivePeriod(port->exclusiveMs)))
+            throw GraphError("此端点不支持 WASAPI 独占，请选择共享模式");
         if (access.open)
             access.open(*port, *it);
         else
@@ -746,16 +786,26 @@ Value Devices::status() const {
             }
         } else if (online && (info.id.starts_with("capture:") || info.id.starts_with("render:"))) {
             const auto mix = ready && p->running ? p->mixFormat.load() : DeviceFormat{};
-            // The device property describes the shared-mode endpoint. The
-            // client stream may be separately converted to 48 kHz by WASAPI.
-            const auto format = info.format.known() ? info.format : mix;
+            const bool exclusive = p && p->exclusiveMs >= 0;
+            put(item, "exclusiveAvailable", info.canUseExclusive());
+            if (exclusive) put(item, "exclusiveMs", p->exclusiveMs);
+            // The endpoint property describes Windows shared mode, even
+            // while the driver runs an exclusive stream at another rate.
+            const auto format = info.format.known() || exclusive ? info.format : mix;
             if (format.known()) {
                 put(item, "sampleRate", int(format.rate));
                 put(item, "channels", int(format.channels));
             }
             if (mix.known()) {
-                put(item, "streamRate", clockRate);
+                put(item, "streamRate", exclusive ? int(mix.rate) : clockRate);
                 put(item, "streamChannels", int(mix.clientChannels()));
+                if (exclusive) {
+                    put(item, "periodFrames", int(p->periodFrames.load()));
+                    put(item, "streamBits", int(p->streamBits.load()));
+                    put(item, "floatingPoint", p->floatingPoint.load());
+                    if (const auto us = p->streamLatencyUs.load(); us >= 0)
+                        put(item, "streamLatencyMs", us / 1000.);
+                }
             }
         }
         if (info.pid) {
@@ -773,7 +823,12 @@ Value Devices::status() const {
                 put(item, "detail", p->startupError);
             else if (p->isVirtual() && backend == Backend::banana && p->failed && bananaError)
                 put(item, "detail", Text::fromUTF8(bananaMessage(bananaError)));
-            else if (p->failed)
+            else if (p->failed && p->exclusiveMs >= 0) {
+                const auto code = p->code.load();
+                put(item, "detail",
+                    Text::fromUTF8(exclusiveError(code)) + Text::fromUTF8(" · 0x") +
+                        Text::toHexString(int(code)));
+            } else if (p->failed)
                 put(item, "detail", Text::fromUTF8("打开失败 · 0x") + Text::toHexString(int(p->code.load())));
             else if (p->opening || (p->isVirtual() && launching && ready))
                 put(item, "detail", Text::fromUTF8("连接中"));
@@ -843,7 +898,9 @@ Devices::Connections Devices::connections() const {
     for (const auto& id : selected) {
         const auto& p = ports.at(id);
         if ((!p->opening && !p->ready) || p->failed || p->disconnected) continue;
-        result.open.emplace(id, Binding{p->boundEndpoint, p->appPid, p->appBirth});
+        // Only a successfully started exclusive stream can be restored.
+        if (p->exclusiveMs >= 0 && !p->ready) continue;
+        result.open.emplace(id, Binding{p->boundEndpoint, p->appPid, p->appBirth, p->exclusiveMs});
     }
     return result;
 }
@@ -858,7 +915,8 @@ bool Devices::matches(const Id& id, const Binding& binding, Backend mode) const 
     if (id != binding.endpoint || id.starts_with("unbound:")) return false;
     if (id.starts_with("asio:")) return !binding.pid && !binding.created && asio.available(id);
     return std::any_of(hardware.begin(), hardware.end(), [&](const HardwareInfo& d) {
-        return d.id == id && !d.managed(mode) && d.pid == binding.pid && d.created == binding.created;
+        return d.id == id && !d.managed(mode) && d.pid == binding.pid && d.created == binding.created &&
+               (binding.exclusiveMs < 0 || d.canUseExclusive());
     });
 }
 
@@ -876,7 +934,7 @@ void Devices::reopen(const Connections& saved) {
     for (const auto& [id, binding] : saved.open) {
         if (!selected.contains(id) || !matches(id, binding, backend)) continue;
         auto& port = *ports.at(id);
-        if (port.opening || port.ready) continue;
+        if (port.opening || port.ready || port.exclusiveMs != binding.exclusiveMs) continue;
         if (port.isAsio()) {
             if (asioConfig.enabled) group.push_back(id);
             continue;
@@ -906,11 +964,14 @@ void Devices::reopen(const Connections& saved) {
 Value Devices::startupState() const {
     const auto serialize = [](const Connections& saved) {
         auto open = array();
-        for (const auto& [id, b] : saved.open)
-            open.append(object({{"id", Text(id)},
+        for (const auto& [id, b] : saved.open) {
+            auto item = object({{"id", Text(id)},
                                 {"endpoint", Text(b.endpoint)},
                                 {"pid", int(b.pid)},
-                                {"created", Text(juce::int64(b.created))}}));
+                                {"created", Text(juce::int64(b.created))}});
+            if (b.exclusiveMs >= 0) put(item, "exclusiveMs", b.exclusiveMs);
+            open.append(item);
+        }
         return object({{"backend", int(saved.mode)}, {"open", open}});
     };
     auto state = serialize(connections());
@@ -939,6 +1000,14 @@ bool Devices::restore(const Value& previous) {
             const auto created = v["created"].toString().getLargeIntValue();
             if (created < 0 || Text(created) != v["created"].toString()) return false;
             Binding binding{str(v["endpoint"]), DWORD(int(v["pid"])), uint64_t(created)};
+            if (v.hasProperty("exclusiveMs")) {
+                const auto& ms = v["exclusiveMs"];
+                if (!ms.isInt() || !validExclusivePeriod(int(ms)) || binding.pid || binding.created ||
+                    str(v["id"]) != binding.endpoint ||
+                    (!binding.endpoint.starts_with("capture:") && !binding.endpoint.starts_with("render:")))
+                    return false;
+                binding.exclusiveMs = int(ms);
+            }
             if (!result.open.emplace(str(v["id"]), std::move(binding)).second) return false;
         }
         return true;

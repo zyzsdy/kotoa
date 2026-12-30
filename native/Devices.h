@@ -12,6 +12,12 @@ namespace kotoa {
 // Numeric values are persisted in connections.json.
 enum class Backend { cable, banana, native, none };
 enum class EndpointRole { regular, cableSend, cableOther, voicemeeter };
+// One stream per MMDevice endpoint, even when the canvas has multiple
+// references. Missing = shared. Zero requests the driver's minimum period.
+using WasapiPeriods = std::map<Id, int>;
+inline bool validExclusivePeriod(int ms) noexcept {
+    return ms == 0 || ms == 5 || ms == 10 || ms == 20;
+}
 EndpointRole classifyEndpoint(Kind, const Text& association, const Text& adapter, const Text& description,
                               const Text& name);
 struct DeviceFormat {
@@ -42,6 +48,10 @@ struct HardwareInfo {
     uint64_t created{};
     bool playing{}, systemDefault{};
     DeviceFormat format;
+    bool canUseExclusive() const {
+        return role == EndpointRole::regular && !pid &&
+               (kind == Kind::source ? id.starts_with("capture:") : id.starts_with("render:"));
+    }
     bool managed(Backend mode) const {
         return (mode == Backend::cable &&
                 (role == EndpointRole::cableSend || role == EndpointRole::cableOther)) ||
@@ -60,7 +70,7 @@ std::vector<HardwareInfo> appEndpoints(const std::vector<AppTarget>& apps,
 
 class Port final : public Endpoint {
   public:
-    Port(Id, Kind, std::atomic<bool>& panic, const RenderClock* clock = nullptr);
+    Port(Id, Kind, std::atomic<bool>& panic, RenderClock* clock = nullptr);
     ~Port() override;
     void read(Block& input, int frames, std::uint64_t clock) noexcept override;
     void write(const Block& output, int frames) noexcept override;
@@ -76,12 +86,17 @@ class Port final : public Endpoint {
     uint64_t appBirth{};
     Id boundEndpoint;
     Text startupError;
+    int exclusiveMs = -1; // Only changed on the control thread with the worker stopped.
+    std::atomic<unsigned> periodFrames{}, streamBits{};
+    std::atomic<bool> floatingPoint{};
+    std::atomic<int> streamLatencyUs{-1};
     std::atomic<DeviceFormat> mixFormat{};
     std::atomic<unsigned> inputRate{clockRate};
     std::atomic<unsigned> initialGap{};
     Id id;
     Kind kind;
     bool disconnected = false; // Control thread only. Never resume after replug.
+    RenderClock* const renderClock;
     ClockFifo fifo;
     std::atomic<bool> running{}, failed{}, opening{}, flushOutput{};
     std::atomic<unsigned> code{};
@@ -112,7 +127,10 @@ class Devices {
     ~Devices();
     static std::vector<HardwareInfo> enumerate();
     std::shared_ptr<Port> bind(const Id& id, Kind kind);
-    void activate(const Graph& graph, Backend mode, const Id& scene = {}, AsioConfig config = {});
+    void activate(const Graph& graph, Backend mode, const Id& scene = {}, AsioConfig config = {},
+                  const WasapiPeriods& exclusive = {});
+    bool configureWasapi(const WasapiPeriods& exclusive);
+    int exclusivePeriod(const Id& id) const;
     void inspectAsio(const Id& driver, bool panel) {
         if (!asioConfig.enabled) throw GraphError("当前场景已关闭 ASIO");
         asio.inspect(driver, panel);
@@ -137,13 +155,14 @@ class Devices {
   private:
     std::atomic<bool>& panic;
     DeviceAccess access;
-    const RenderClock* clock;
+    RenderClock* clock;
     AsioHost asio;
     void syncAsio();
     struct Binding {
         Id endpoint;
         DWORD pid;
         uint64_t created;
+        int exclusiveMs = -1;
     };
     struct Connections {
         Backend mode;

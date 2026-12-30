@@ -24,7 +24,7 @@ struct Handle {
 struct PeriodicClock {
     using Clock = std::chrono::steady_clock;
     Clock::time_point deadline{};
-    std::chrono::milliseconds period{};
+    std::chrono::microseconds period{};
     Handle timer{
         CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS)};
     bool start(int ms = 5) {
@@ -32,6 +32,12 @@ struct PeriodicClock {
         period = std::chrono::milliseconds(ms);
         deadline = Clock::now() + period;
         return timer.value && ms > 0;
+    }
+    void changePeriod(std::chrono::microseconds next) noexcept {
+        // Keep the last scheduled boundary as the origin. Restarting the
+        // timer at "now" would introduce drift on every device transition.
+        deadline += next - period;
+        period = next;
     }
     // A periodic waitable timer can accumulate rounding error even at high
     // resolution. Anchor every quantum to QPC, not to the previous wakeup.

@@ -51,7 +51,7 @@ export type HostMessage =
       keyboard: boolean
       pads: number[]
     }
-  | { type: 'meters'; levels: MeterFrame[]; cpu: number; drops: number; late?: number }
+  | { type: 'meters'; levels: MeterFrame[]; cpu: number; drops: number; late?: number; timerFrames?: number }
   | { type: 'pluginProgress'; scanning: string }
   | {
       type: 'catalog'

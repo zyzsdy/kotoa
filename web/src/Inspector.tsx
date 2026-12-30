@@ -18,13 +18,16 @@ import {
   nameOf,
   conversion,
   deviceLabel,
+  devicePeriodText,
   disabledReason,
+  exclusivePeriod,
   getTaps,
   hasSrc,
   isNative,
   isVirtual,
   isObs,
   isAsio,
+  isWasapi,
   asioDriver,
   isPhysical,
   isProcess,
@@ -35,8 +38,10 @@ import {
   outgoing,
   rateText,
   refs,
+  setExclusive,
   srcDelay,
   tapName,
+  wasapiPeriods,
   type Device,
   type Track,
   type Wire,
@@ -343,9 +348,79 @@ function Sends({ node: n }: { node: Track }) {
   )
 }
 
+function WasapiMode({ node: n, device: d }: { node: Track; device?: Device }) {
+  const s = useStudio()
+  const ms = exclusivePeriod(s.scene, n.device)
+  const exclusive = ms !== undefined
+  const busy = d?.active || d?.detail === '连接中'
+  const disabled = locked(s) || busy
+  if (!exclusive && d?.exclusiveAvailable === false) return null
+  return (
+    <div className="wasapi-mode">
+      <div className="setting">
+        WASAPI
+        <div className="seg" role="group" aria-label={tr('WASAPI 模式')}>
+          {[false, true].map((on) => (
+            <button
+              key={String(on)}
+              className={exclusive === on ? 'active' : ''}
+              aria-pressed={exclusive === on}
+              disabled={disabled}
+              onClick={() => {
+                if (exclusive !== on) edit((scene) => setExclusive(scene, n.device, on ? 0 : undefined))
+              }}
+            >
+              {on ? tr('独占') : tr('共享')}
+            </button>
+          ))}
+        </div>
+      </div>
+      {exclusive && (
+        <label className="setting">
+          {tr('请求周期')}
+          <select
+            value={ms}
+            disabled={disabled}
+            onChange={(event) => {
+              const next = wasapiPeriods.find((period) => period === Number(event.target.value))
+              if (next !== undefined) edit((scene) => setExclusive(scene, n.device, next))
+            }}
+          >
+            {wasapiPeriods.map((period) => (
+              <option key={period} value={period}>
+                {period ? period + ' ms' : tr('设备最小周期')}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <small>
+        {d?.exclusiveAvailable === false
+          ? tr('此端点不支持 WASAPI 独占，请选择共享模式')
+          : busy
+            ? tr('请先停止此设备，再更改模式或周期。')
+            : exclusive
+              ? tr('独占可缩短监听延迟。其他应用无法同时使用此设备。')
+              : tr('可与其他应用同时使用。')}
+        {refs(s.scene, n).length > 1 && ' ' + tr('此设置适用于本场景中的全部引用。')}
+      </small>
+    </div>
+  )
+}
+
 function HardwareFormat({ node: n, device }: { node: Track; device?: Device }) {
+  const s = useStudio()
   const d = device?.state !== 'offline' ? device : undefined
-  const channels = d?.channels
+  const exclusive = d?.active && d.exclusiveMs !== undefined
+  const mode = isAsio(n.device)
+    ? 'ASIO'
+    : exclusive
+      ? tr('WASAPI 独占')
+      : exclusivePeriod(s.scene, n.device) !== undefined
+        ? tr('共享格式参考')
+        : tr('Windows 共享模式')
+  const channels = exclusive ? d.streamChannels : d?.channels
+  const rate = exclusive ? d.streamRate : d?.sampleRate
   const description =
     channels === 1 || channels === 2
       ? channels + ' · ' + layoutText(channels)
@@ -355,18 +430,42 @@ function HardwareFormat({ node: n, device }: { node: Track; device?: Device }) {
   return (
     <section className="hardware-format">
       <h4>
-        {tr('设备格式')} <small>{isAsio(n.device) ? 'ASIO' : tr('Windows 共享模式')}</small>
+        {tr('设备格式')} <small>{mode}</small>
       </h4>
       <div className="well">
         <div className="setting">
           {tr('采样率')}
-          <code>{d?.sampleRate ? d.sampleRate / 1000 + ' kHz' : tr('未知')}</code>
+          <code>{rate ? rate / 1000 + ' kHz' : tr('未知')}</code>
         </div>
         <div className="setting">
           {tr('声道布局')}
           <code>{description}</code>
         </div>
-        {!isAsio(n.device) && d?.active && d.streamRate && d.streamChannels && (
+        {exclusive && (
+          <>
+            {!!d.streamBits && (
+              <div className="setting">
+                {tr('采样格式')}
+                <code>
+                  {d.floatingPoint ? 'Float' : 'PCM'} {d.streamBits} bit
+                </code>
+              </div>
+            )}
+            {devicePeriodText(d) && (
+              <div className="setting">
+                {tr('缓冲周期')}
+                <code>{devicePeriodText(d)}</code>
+              </div>
+            )}
+            {d.streamLatencyMs !== undefined && (
+              <div className="setting">
+                {tr('驱动报告的流延迟')}
+                <code>{d.streamLatencyMs.toFixed(2)} ms</code>
+              </div>
+            )}
+          </>
+        )}
+        {!exclusive && !isAsio(n.device) && d?.active && d.streamRate && d.streamChannels && (
           <div className="setting">
             {tr('应用音频流')}
             <code>
@@ -393,6 +492,18 @@ function Hardware({ node: n }: { node: Track }) {
   const s = useStudio()
   const d = s.devices.find((t) => t.id === n.device)
   const status = guardState(s, n)
+  const exclusive = exclusivePeriod(s.scene, n.device) !== undefined
+  const period = exclusive && d && devicePeriodText(d)
+  const connectionStatus = () => {
+    const reason = disabledReason(s.scene, n.device)
+    if (reason) return reason
+    if (!native) return tr('浏览器预览')
+    if (d?.detail) return hostText(d.detail)
+    if (period) return tr('实际周期 · {0}', period)
+    if (status === 'guarded') return exclusive ? tr('等待确认，设备尚未打开') : tr('已连接，保持安全静音')
+    if (status === 'online') return d?.active ? tr('已连接，音频流已打开') : tr('已连接')
+    return tr('设备不可用，请检查连接')
+  }
   const list = refs(s.scene, n)
   const devices = s.devices.filter((d) => d.kind === n.kind && !disabledReason(s.scene, d.id))
   const uniqueInputs = Array.from(
@@ -457,6 +568,7 @@ function Hardware({ node: n }: { node: Track }) {
             )}
           </select>
         </label>
+        {isWasapi(n.device) && <WasapiMode node={n} device={d} />}
         <div className="notice">
           <b>{deviceLabel(n, d)}</b>
           {isVirtual(n.device) && s.scene.backend !== 'none' && d && (
@@ -480,7 +592,7 @@ function Hardware({ node: n }: { node: Track }) {
               {tr('。关闭重复的桌面和麦克风采集。')}
             </small>
           )}
-          {n.id === 'phones' && (
+          {n.id === 'phones' && !exclusive && (
             <small>{tr('如果应用已从同一耳机播放，可以让此路保持未绑定，避免重音。')}</small>
           )}
           {(isVirtual(n.device) ||
@@ -491,19 +603,7 @@ function Hardware({ node: n }: { node: Track }) {
               {isPhysical(n.device) ? tr('ASIO 低延迟设备') : tr('音频连接与安装说明')}
             </button>
           )}
-          <small>
-            {disabledReason(s.scene, n.device) ||
-              (!native
-                ? tr('浏览器预览')
-                : hostText(d?.detail || '') ||
-                  (status === 'guarded'
-                    ? tr('已连接，保持安全静音')
-                    : status === 'online'
-                      ? d?.active
-                        ? tr('已连接，音频流已打开')
-                        : tr('已连接')
-                      : tr('设备不可用，请检查连接')))}
-          </small>
+          <small>{connectionStatus()}</small>
           {d && status === 'guarded' && <Resume device={d} />}
           {native && d && status === 'online' && (
             <button className="full" onClick={() => send('hold', { id: d.id })}>

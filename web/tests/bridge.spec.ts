@@ -480,6 +480,142 @@ test('backend switching requires live confirmation and Banana takes over only on
   await p.getByRole('button', { name: '连接 Banana', exact: true }).click()
   expect(await p.evaluate(() => window.calls.at(-1))).toMatchObject({ type: 'resume', id: 'mic:1' })
 })
+test('WASAPI exclusive is per endpoint and requires confirmation without changing OBS', async ({
+  page: p,
+}) => {
+  const mic: Device = { id: 'capture:usb', name: 'USB Mic', state: 'guarded', kind: 'source' }
+  const report = (headset: Device) =>
+    reply(p, { type: 'devices', driver: false, devices: [headset, mic, virtual] })
+  const scene = () => p.evaluate(() => window.calls.filter((a) => a.type === 'sync').at(-1)!.scene)
+  const original = await scene()
+  const panel = p.locator('.inspector')
+  const mode = panel.locator('.wasapi-mode')
+  const choose = (id: string) => node(p, id).locator('.node-name').click()
+  await report(phones)
+  for (const id of ['obs', 'player', 'meeting', 'phones']) {
+    await choose(id)
+    await expect(mode).toHaveCount(0)
+  }
+  await panel.locator('select').first().selectOption(phones.id)
+  await expect(mode.getByText('共享')).toHaveAttribute('aria-pressed', 'true')
+  await mode.getByText('独占', { exact: true }).click()
+  await expect(mode.locator('select')).toHaveValue('0')
+  await expect(panel.locator('.hardware-format')).toContainText('共享格式参考')
+  await mode.locator('select').selectOption('5')
+  expect((await scene()).wasapiExclusive).toEqual([{ device: phones.id, periodMs: 5 }])
+  await choose('usb')
+  await panel.locator('select').first().selectOption(mic.id)
+  await mode.getByText('独占', { exact: true }).click()
+  await panel.locator('.resume').click()
+  const confirmation = p.getByRole('dialog')
+  await expect(confirmation).toContainText('其他应用将无法同时采集')
+  await confirmation.getByText('取消').click()
+  expect(await p.evaluate(() => window.calls.some((a) => a.type === 'resume'))).toBe(false)
+  expect((await scene()).wires).toEqual(original.wires)
+  await p.reload()
+  await report({ ...phones, exclusiveMs: 5 })
+  await choose('phones')
+  await expect(mode.locator('select')).toHaveValue('5')
+  await node(p, 'phones').locator('.resume').click()
+  await expect(confirmation).toContainText(phones.name)
+  await expect(confirmation).toContainText('调低监听音量')
+  await confirmation.getByText('确认独占').click()
+  expect(await p.evaluate(() => window.calls.at(-1))).toEqual({
+    type: 'resume',
+    id: phones.id,
+    sceneId: original.id,
+    exclusiveMs: 5,
+  })
+  await report({ ...phones, exclusiveMs: 5, detail: '连接中' })
+  await expect(mode.locator('select')).toBeDisabled()
+  await report({
+    ...phones,
+    exclusiveMs: 5,
+    detail: '独占失败，设备正被占用。请关闭占用它的应用或选择共享模式 · 0x8889000a',
+  })
+  await expect(panel).toContainText('0x8889000a')
+  await expect(mode.locator('select')).toBeEnabled()
+  await report({
+    ...phones,
+    exclusiveMs: 5,
+    active: true,
+    state: 'online',
+    streamRate: 48000,
+    sampleRate: 44100,
+    streamBits: 24,
+    streamChannels: 2,
+    periodFrames: 256,
+    streamLatencyMs: 6.4,
+  })
+  await expect(panel.locator('.hardware-format')).toContainText('256 帧 · 5.33 ms')
+  await expect(panel.locator('.hardware-format')).toContainText('6.40 ms')
+  await expect(panel.locator('.hardware-format')).not.toContainText('44.1 kHz')
+  await expect(mode.getByText('共享')).toBeDisabled()
+  await reply(p, { type: 'meters', timerFrames: 240, cpu: 0, drops: 0, levels: [] })
+  await p.locator('footer .health').click()
+  await expect(p.locator('.popover.health')).toContainText('WASAPI 独占 · 256 帧 · 5.33 ms')
+  await expect(p.locator('.popover.health')).toContainText('内部处理周期240 帧 · 5.00 ms')
+  await reply(p, { type: 'meters', timerFrames: 120, cpu: 0, drops: 0, levels: [] })
+  await expect(p.locator('.popover.health')).toContainText('内部处理周期120 帧 · 2.50 ms')
+  await p.keyboard.press('Escape')
+  await panel.getByText('停止输出').click()
+  expect(await p.evaluate(() => window.calls.at(-1))).toEqual({ type: 'hold', id: phones.id })
+  await report({ ...phones, exclusiveMs: 5 })
+  await mode.getByText('共享').click()
+  expect((await scene()).wasapiExclusive).toEqual([{ device: mic.id, periodMs: 0 }])
+  await report(phones)
+  await panel.locator('.resume').click()
+  expect(await p.evaluate(() => window.calls.at(-1))).toEqual({ type: 'resume', id: phones.id })
+  await report({ ...phones, exclusiveAvailable: false })
+  await expect(mode).toHaveCount(0)
+})
+
+test('WASAPI exclusive fits all languages and themes at minimum desktop size', async ({ page: p }) => {
+  await p.setViewportSize({ width: 1016, height: 672 })
+  const panel = p.locator('.inspector')
+  await reply(p, { type: 'devices', driver: false, devices: [phones] })
+  await node(p, 'phones').locator('.node-name').click()
+  await panel.locator('select').first().selectOption(phones.id)
+  await panel.getByRole('button', { name: '独占', exact: true }).click()
+  const active: Device = {
+    ...phones,
+    exclusiveMs: 0,
+    active: true,
+    state: 'online',
+    streamRate: 44100,
+    sampleRate: 48000,
+    streamBits: 24,
+    streamChannels: 2,
+    periodFrames: 128,
+    streamLatencyMs: 3.8,
+  }
+  const failure: Device = {
+    ...phones,
+    exclusiveMs: 0,
+    detail: '独占失败，设备正被占用。请关闭占用它的应用或选择共享模式 · 0x8889000a',
+  }
+  for (const theme of ['dark', 'light'] as const) {
+    await p.emulateMedia({ colorScheme: theme })
+    for (const lang of ['zh', 'en', 'ja']) {
+      await p.locator('.global-trigger').click()
+      await p.locator('.preferences select').selectOption(lang)
+      await p.locator('.close-settings').click()
+      await node(p, 'phones').locator('.node-name').click()
+      for (const d of [active, failure]) {
+        await reply(p, { type: 'devices', driver: false, devices: [d] })
+        await expect(panel).toContainText(d.active ? '2.90 ms' : '0x8889000a')
+        if (lang !== 'zh') await expect(panel).not.toContainText('独占失败')
+        const clipped = await panel
+          .locator('.wasapi-mode, .setting, .notice, .seg button, .resume')
+          .evaluateAll((els) =>
+            els.filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent),
+          )
+        expect.soft(clipped, theme + ' ' + lang).toEqual([])
+      }
+    }
+  }
+})
+
 test('disconnect retains binding, replug requires explicit resume and safety event updates both views', async ({
   page: p,
 }) => {

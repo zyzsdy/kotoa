@@ -23,6 +23,7 @@ import {
   newNode,
   newScene,
   nodeOf,
+  pruneExclusive,
   removePlugin,
   rebind,
   nameOf,
@@ -174,7 +175,7 @@ export function patch(p: Partial<State>) {
     : { ...state, scene: p.scene || p.held ? overlay(state.scene, state.held) : visible.scene }
   listeners.forEach((f) => f())
 }
-let health = { cpu: 0, drops: 0, late: 0, clip: false }
+let health = { cpu: 0, drops: 0, late: 0, timerFrames: 0, clip: false }
 const healthListeners = new Set<() => void>()
 export const useHealth = () =>
   useSyncExternalStore(
@@ -465,6 +466,7 @@ export function removeSelected() {
   if (
     edit((s) => {
       s.nodes = s.nodes.filter((n) => !selected.includes(n.id))
+      pruneExclusive(s)
       s.wires = s.wires.filter((w) => !selected.includes(w.from) && !selected.includes(w.to))
     })
   )
@@ -582,6 +584,7 @@ export function createScene(copy: boolean) {
         scene.asioEnabled = original.asioEnabled
         scene.asioRate = original.asioRate
         scene.asioBuffer = original.asioBuffer
+        if (original.wasapiExclusive) scene.wasapiExclusive = structuredClone(original.wasapiExclusive)
         scene.nodes = structuredClone(original.nodes)
         scene.wires = structuredClone(original.wires)
         if (original.shortcuts) scene.shortcuts = structuredClone(original.shortcuts)
@@ -591,7 +594,13 @@ export function createScene(copy: boolean) {
   )
 }
 export function useTemplate(call: boolean) {
-  if (edit((s) => Object.assign(s, template(call), { id: s.id, name: s.name, preset: s.preset }))) fit()
+  if (
+    edit((s) => {
+      Object.assign(s, template(call), { id: s.id, name: s.name, preset: s.preset })
+      delete s.wasapiExclusive
+    })
+  )
+    fit()
 }
 
 let waitingForDefaults = native && fresh && !mini
@@ -604,12 +613,14 @@ function receive(msg: HostMessage) {
       return shortcutMessage(msg)
     case 'meters': {
       dispatch(msg.levels)
-      if (performance.now() - lastHealth > 250) {
+      const timerFrames = msg.timerFrames ?? 0
+      if (timerFrames !== health.timerFrames || performance.now() - lastHealth > 250) {
         lastHealth = performance.now()
         health = {
           cpu: msg.cpu,
           drops: msg.drops,
           late: msg.late || 0,
+          timerFrames,
           clip: msg.levels.some((v) => v[3]),
         }
         healthListeners.forEach((fn) => fn())

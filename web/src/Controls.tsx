@@ -39,6 +39,7 @@ import {
   dbText,
   deviceLabel,
   disabledReason,
+  exclusivePeriod,
   isVirtual,
   isObs,
   isPhysical,
@@ -452,8 +453,18 @@ export function guardState(s: ReturnType<typeof read>, n: Track) {
 }
 export function Resume({ device: d }: { device: Device }) {
   const s = useStudio()
+  const ms = exclusivePeriod(s.scene, d.id)
   const start = () => {
-    if (s.scene.backend === 'banana' && isVirtual(d.id) && !s.bananaConnected)
+    if (ms !== undefined)
+      confirmAction(
+        tr('独占使用「{0}」？', d.name),
+        d.kind === 'source'
+          ? tr('其他应用将无法同时采集此设备。已确认的连接会随场景恢复。')
+          : tr('其他应用和系统提示音可能无法从此设备播放。请先调低监听音量。已确认的连接会随场景恢复。'),
+        tr('确认独占'),
+        () => send('resume', { id: d.id, sceneId: s.scene.id, exclusiveMs: ms }),
+      )
+    else if (s.scene.backend === 'banana' && isVirtual(d.id) && !s.bananaConnected)
       confirmAction(
         tr('连接 Voicemeeter Banana？'),
         tr(
@@ -468,18 +479,20 @@ export function Resume({ device: d }: { device: Device }) {
     <button
       className="resume"
       data-hint={hostText(d.detail || '') || tr('只恢复此设备的所有引用')}
-      disabled={d.detail === '连接中'}
+      disabled={d.detail === '连接中' || (ms !== undefined && d.exclusiveAvailable === false)}
       onClick={start}
     >
       {d.detail === '连接中'
         ? tr('连接中')
-        : d.detail?.includes('失败')
-          ? tr('重试连接')
-          : d.kind === 'source'
-            ? tr('确认采集')
-            : isObs(d.id)
-              ? tr('确认发送')
-              : tr('确认恢复发声')}
+        : ms !== undefined
+          ? tr('独占连接')
+          : d.detail?.includes('失败')
+            ? tr('重试连接')
+            : d.kind === 'source'
+              ? tr('确认采集')
+              : isObs(d.id)
+                ? tr('确认发送')
+                : tr('确认恢复发声')}
     </button>
   )
 }

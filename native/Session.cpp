@@ -5,6 +5,25 @@
 
 namespace kotoa {
 namespace {
+WasapiPeriods wasapiPeriods(const Value& scene, const Graph& graph) {
+    WasapiPeriods periods;
+    if (!scene.hasProperty("wasapiExclusive")) return periods;
+    const auto* list = scene["wasapiExclusive"].getArray();
+    if (!list || list->size() > 256) throw GraphError("WASAPI 独占设置无效");
+    for (const auto& item : *list) {
+        const auto id = str(item["device"]);
+        const auto& ms = item["periodMs"];
+        const bool bound = std::any_of(graph.nodes.begin(), graph.nodes.end(), [&](const auto& n) {
+            return n.device == id &&
+                   ((n.kind == Kind::source && id.starts_with("capture:") && id.size() > 8) ||
+                    (n.kind == Kind::destination && id.starts_with("render:") && id.size() > 7));
+        });
+        if (!item["device"].isString() || !bound || !ms.isInt() || !validExclusivePeriod(int(ms)) ||
+            !periods.emplace(id, int(ms)).second)
+            throw GraphError("WASAPI 独占设置无效");
+    }
+    return periods;
+}
 const juce::Array<Value>& items(const Value& value, int max) {
     const auto* a = value.getArray();
     if (!a || a->size() > max) throw GraphError("场景数据无效或过大");
@@ -149,12 +168,19 @@ void Session::process(std::stop_token stop) {
         clockFailed = true;
         return;
     }
+    static_assert(RenderClock::normalFrames == transport::quantum);
+    unsigned frames = RenderClock::normalFrames;
     while (!stop.stop_requested()) {
         if (!timer.wait()) {
             clockFailed = true;
             return;
         }
-        clock.tick(transport::quantum);
+        clock.tick(int(frames));
+        const auto next = clock.timerFrames();
+        if (frames != next) {
+            frames = next;
+            timer.changePeriod(std::chrono::microseconds(1000000LL * frames / clockRate));
+        }
     }
 }
 
@@ -264,6 +290,7 @@ bool Session::setHeld(const Id& scene, const Value& edits) {
 }
 void Session::sync(const Value& scene, bool force, int tx, const Id& copyFrom) {
     auto graph = parseScene(scene);
+    const auto exclusive = wasapiPeriods(scene, graph);
     const auto& buffer = scene["asioBuffer"];
     if (scene.hasProperty("asioBuffer") && (!buffer.isInt() || int(buffer) < 0 || int(buffer) > 2048))
         throw GraphError("ASIO 缓冲范围无效");
@@ -298,6 +325,9 @@ void Session::sync(const Value& scene, bool force, int tx, const Id& copyFrom) {
     if (retainHeld) graph = parseScene(effectiveScene(scene, held));
     if (!force && !switching && sameGraph && mode == devices.backend && config == devices.asioConfig) {
         plan->setControls(graph);
+        // Changing only a stopped endpoint's mode must leave active racks,
+        // PDC history and independent live outputs (including OBS) alone.
+        if (devices.configureWasapi(exclusive)) post(devices.status());
     } else {
         if (!starting && !switching && (force || !sameGraph) && !plugins.save(plan.get(), id))
             error(post, Text::fromUTF8("部分插件状态无法保存，请检查用户目录"));
@@ -325,7 +355,7 @@ void Session::sync(const Value& scene, bool force, int tx, const Id& copyFrom) {
                 throw;
             }
             if (!autoConnect && switching && devices.live) devices.stopAll();
-            devices.activate(graph, mode, autoConnect ? id : Id{}, config);
+            devices.activate(graph, mode, autoConnect ? id : Id{}, config, exclusive);
             if (starting && autoConnect && connectionFile.existsAsFile()) {
                 const auto previous = juce::JSON::parse(connectionFile);
                 if (bool(previous["panic"])) {
@@ -467,6 +497,11 @@ void Session::command(const Value& msg) {
                 }
                 devices.resumeAsio(group);
             } else {
+                const int ms = devices.exclusivePeriod(id);
+                if ((ms >= 0 || msg.hasProperty("exclusiveMs")) &&
+                    (ms < 0 || str(msg["sceneId"]) != sceneId || !msg["exclusiveMs"].isInt() ||
+                     int(msg["exclusiveMs"]) != ms))
+                    throw GraphError("WASAPI 设置已改变，请重新确认连接");
                 devices.resume(id);
             }
             if (plan) plan->attachPorts();
@@ -531,6 +566,7 @@ void Session::meters() {
         }
     post(object({{"type", "meters"},
                  {"levels", levels},
+                 {"timerFrames", clockStopped || clock.externalFrames ? 0 : int(clock.renderFrames.load())},
                  {"cpu", clock.cpu.load()},
                  {"late", int(clock.late.load())},
                  {"drops", int(clock.late.load() + devices.errors())}}));

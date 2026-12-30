@@ -17,7 +17,7 @@
 - C++20、CMake、[JUCE](https://juce.com/get-juce/) 承担用户态音频、Windows x64 VST2 / VST3 效果器宿主和原生窗口。VST2 使用 [FST](https://git.iem.at/zmoelnig/FST) 兼容头文件。插件目录扫描、加载、状态保存和音频回调分离。兼容性按具体版本实测。后续优先评估跨平台 [CLAP](https://github.com/free-audio/clap)，macOS 版本再评估 AU。
 - 两种格式均保留独立的类 ID 和场景状态。只在添加和替换时按厂商与名称匹配，先满足声道、侧链和显式筛选条件，再优先显示 VST3。恢复场景时按原 ID 加载，缺失时保留槽位并报告。扫描大包按实际枚举进度续期，VST3 先读取分类排除乐器，再探测真实可用的声道布局。
 - Web 层只交换图、控制命令、错误和低频电平，音频样本不经过 JS。宿主校验来自画布的配置。后续可评估 TypeScript、[React Flow](https://reactflow.dev/learn/customization/handles) 与 [WebView2](https://docs.juce.com/master/classjuce_1_1WebBrowserComponent_1_1Options.html)，具体框架待定。
-- WDK、PortCls、WaveRT 实现独立驱动项目。驱动只搬运 PCM 和维护端点时钟。虚拟设备先用 48 kHz 立体声，混音器采样率独立。[WASAPI](https://learn.microsoft.com/en-us/windows/win32/coreaudio/wasapi) 共享模式接物理设备。低延迟监听可由[厂商 ASIO 驱动](07-audio-backends.md#asio-硬件输入与输出)提供硬件时钟和多通道输入输出。
+- WDK、PortCls、WaveRT 实现独立驱动项目。驱动只搬运 PCM 和维护端点时钟。虚拟设备先用 48 kHz 立体声，混音器采样率独立。物理设备默认使用 [WASAPI](https://learn.microsoft.com/en-us/windows/win32/coreaudio/wasapi) 共享模式，录音和播放端点可分别选择[独占模式](07-audio-backends.md#wasapi-独占监听)。低延迟监听也可由[厂商 ASIO 驱动](07-audio-backends.md#asio-硬件输入与输出)提供硬件时钟和多通道输入输出。
 - 以有向无环图为起点。让用户态引擎负责声道映射、速率转换、混音和插件调度，保留跨平台复用空间。未来 macOS 版本需要单独实现 Core Audio 设备接入和虚拟端点，Windows 驱动无法复用。
 
 ## 系统端点与路由图

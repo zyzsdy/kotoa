@@ -15,13 +15,15 @@ class ClockFifo {
     std::atomic<unsigned> errors{};
     std::atomic<unsigned> underruns{}, overruns{}, discontinuities{};
     std::atomic<int> correction{};
-    // A device callback can deliver several 5 ms engine blocks at once.
-    // Preserve at least two such periods for bursty shared-mode endpoints.
-    void setPeriod(unsigned frames) noexcept {
+    enum class Mode { shared, exclusiveCapture, exclusivePlayback, fastMonitor };
+    // An exclusive event delivers exactly one period. Shared streams may
+    // coalesce several periods. Specify packet sizes at the graph rate.
+    void setPeriod(unsigned frames, Mode mode = Mode::shared) noexcept {
         // With 480-frame writes and 240-frame reads the first two
         // observations after priming are 1440 and 1200 frames. Their mean,
         // not the threshold rounded up to a whole packet, is the set point.
-        reserve.store(std::clamp(frames * 5 / 2, 720u, 3072u), std::memory_order_relaxed);
+        if (mode == Mode::shared) frames = std::clamp(frames * 5 / 2, 720u, 3072u);
+        timing.store({frames, mode}, std::memory_order_relaxed);
     }
     void markDiscontinuity() noexcept {
         // Producer only. Mark the exact packet boundary rather than fading
@@ -58,11 +60,26 @@ class ClockFifo {
         // a single burst. Keep enough queued across independent endpoints
         // to bridge that whole period plus one 10 ms device packet.
         const auto burst = renderBurst ? renderBurst->load(std::memory_order_relaxed) : 0u;
+        const auto [frames, mode] = timing.load(std::memory_order_relaxed);
         const auto margin = std::min(3072u, burst + clockRate / 100u);
-        const auto headroom = std::max(reserve.load(std::memory_order_relaxed), margin);
+        const bool exclusive = mode != Mode::shared;
+        auto render = burst ? burst : clockRate / 200u;
+        // A fixed-period output can outlive the monitor that requested
+        // shorter ticks. Reserve for the return to 5 ms before it happens.
+        if (mode == Mode::exclusivePlayback) render = std::max(render, clockRate / 200u);
+        const auto producer = mode == Mode::exclusiveCapture ? frames : render;
+        const auto consumer = mode == Mode::exclusiveCapture ? render : frames;
+        // When the two clocks pass each other a complete producer packet
+        // can disappear from one observation. Budget for that packet plus
+        // scheduling jitter, even for equal nominal periods.
+        const auto jitter = std::max(96u, std::max(producer, consumer) / 8);
+        const auto headroom = exclusive ? producer + consumer / 2 + jitter : std::max(frames, margin);
         const int target = int(headroom) + int(count * ratio * .5);
+        // Prime for the entire callback, even when the engine or hardware
+        // consumes it in several slices. The controller sees their mean.
+        const unsigned prime = exclusive ? producer + consumer + jitter : unsigned(target);
         if (!started) {
-            if (int(available) < target) {
+            if (available < prime) {
                 std::fill_n(dest, count, Pair{});
                 return;
             }
@@ -73,8 +90,10 @@ class ClockFifo {
         }
         // Priming can overshoot the target by a complete burst rounded
         // up to the producer's next packet boundary.
-        if (available > std::max(4096u, unsigned(target) + std::max(2048u, margin))) {
-            at = last - target;
+        const auto limit = exclusive ? prime + std::max(720u, producer + consumer)
+                                     : std::max(4096u, unsigned(target) + std::max(2048u, margin));
+        if (available > limit) {
+            at = last - prime;
             phase = 0;
             average = float(target);
             beginFade();
@@ -82,7 +101,7 @@ class ClockFifo {
             ++errors;
         }
         average += .01f * (float(last - at) - average);
-        const float ppm = std::clamp((average - target) * 2.5f, -1500.f, 1500.f);
+        const float ppm = std::clamp((average - target) * (exclusive ? 6.f : 2.5f), -1500.f, 1500.f);
         correction.store(int(ppm), std::memory_order_relaxed);
         const double step = ratio * (1.0 + ppm * .000001);
         const unsigned endGuard = unsigned(step) + 1;
@@ -158,7 +177,12 @@ class ClockFifo {
     unsigned char span{}, lastSpan{};
     bool spanValid{};
     static constexpr unsigned ramp = 96;
-    std::atomic<unsigned> reserve{720};
+    struct Timing {
+        unsigned frames;
+        Mode mode;
+    };
+    static_assert(std::atomic<Timing>::is_always_lock_free);
+    std::atomic<Timing> timing{Timing{720, Mode::shared}};
     Pair previous{}, origin{};
     void beginFade() noexcept {
         origin = previous;

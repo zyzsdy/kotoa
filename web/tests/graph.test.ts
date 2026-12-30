@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
   checkScene,
+  exclusivePeriod,
   feedbackPath,
   impact,
   newNode,
   newScene,
   nodeOf,
   removePlugin,
+  setExclusive,
   slotFor,
   stock,
   template,
@@ -18,6 +20,36 @@ import {
 import { align, arrange, bounds, cable, input, magnet, orderedMixers, output, size } from '../src/geometry'
 
 describe('routing', () => {
+  it('scopes exclusive periods to a single WASAPI endpoint, including repeated references', () => {
+    const scene = template()
+    expect(scene.wasapiExclusive).toBeUndefined()
+    const headphones = { id: 'render:studio', kind: 'destination', name: 'Studio', state: 'guarded' } as const
+    rebind(scene, 'phones', headphones)
+    rebind(scene, 'meeting', headphones)
+    setExclusive(scene, headphones.id, 0)
+    checkScene(scene)
+    expect(exclusivePeriod(scene, nodeOf(scene, 'meeting').device)).toBe(0)
+    setExclusive(scene, headphones.id, 5)
+    expect(scene.wasapiExclusive).toEqual([{ device: headphones.id, periodMs: 5 }])
+    for (const invalid of [
+      null,
+      {},
+      [null],
+      [...scene.wasapiExclusive!, ...scene.wasapiExclusive!],
+      ...['unbound:input', 'mic:1', 'obs:1', 'process:fake', 'render:unbound', 'asio:out:x'].map((device) => [
+        { device, periodMs: 0 },
+      ]),
+      ...[undefined, -1, 1, true, '10', 10.5].map((periodMs) => [{ device: headphones.id, periodMs }]),
+    ])
+      expect(() => checkScene(Object.assign({}, scene, { wasapiExclusive: invalid }))).toThrow('WASAPI')
+    const replacement = { ...headphones, id: 'render:new' }
+    rebind(scene, 'phones', replacement)
+    expect(exclusivePeriod(scene, replacement.id)).toBeUndefined()
+    expect(exclusivePeriod(scene, headphones.id)).toBe(5)
+    rebind(scene, 'meeting', replacement)
+    expect(scene.wasapiExclusive).toBeUndefined()
+    checkScene(scene)
+  })
   it('supports OBS without a virtual backend and validates the ASIO switch', () => {
     for (const scene of [newScene('Empty'), template(false)]) {
       expect(scene).toMatchObject({ backend: 'none', asioEnabled: false })

@@ -36,6 +36,8 @@ import {
   asioDriver,
   isAsio,
   backendNames,
+  devicePeriodText,
+  periodText,
   layoutText,
   nodeOf,
   type Track,
@@ -418,6 +420,12 @@ function Health() {
           : tr('主时钟 · 内部 48 kHz')}
       </h4>
       <AsioStats />
+      {!!h.timerFrames && !s.asio.frames && (
+        <div className="setting">
+          {tr('内部处理周期')}
+          <code>{periodText(h.timerFrames, 48000)}</code>
+        </div>
+      )}
       {s.asio.error && (
         <div className="notice aux-note" role="alert">
           {hostText(s.asio.error)}
@@ -480,6 +488,11 @@ function Health() {
                     ? tr('安全静音中')
                     : tr('未连接'))}
             </small>
+            {d.exclusiveMs !== undefined && devicePeriodText(d) && (
+              <small>
+                {tr('WASAPI 独占')} · {devicePeriodText(d)}
+              </small>
+            )}
             {d.fill !== undefined && !isObs(d.id) && (
               <small>
                 {tr('缓冲')} {d.fill} {tr('帧 · 校正')} {d.drift} ppm

@@ -15,6 +15,8 @@ export const backendNames: Record<Backend, string> = {
   },
 }
 export type Rate = 44100 | 48000
+export const wasapiPeriods = [0, 5, 10, 20] as const
+export type WasapiPeriod = (typeof wasapiPeriods)[number]
 export type Channels = 1 | 2
 export type Tap = 'raw' | 'pre' | 'post' | `after:${string}`
 export type Point = { x: number; y: number }
@@ -68,6 +70,8 @@ export type Scene = {
   asioEnabled?: boolean // Older scenes allowed ASIO without an explicit switch.
   asioBuffer?: number // 0 or absent selects the driver's preferred size.
   asioRate?: number // 0 or absent leaves the device clock alone.
+  // A device can have multiple canvas references but only one WASAPI stream.
+  wasapiExclusive?: { device: string; periodMs: WasapiPeriod }[]
   layoutVersion?: number
   preset?: boolean
   name: string
@@ -92,6 +96,12 @@ export type Device = {
   channels?: number
   streamRate?: number
   streamChannels?: Channels
+  exclusiveAvailable?: boolean
+  exclusiveMs?: WasapiPeriod
+  periodFrames?: number
+  streamBits?: number
+  floatingPoint?: boolean
+  streamLatencyMs?: number
   listening?: boolean
   underruns?: number
   overruns?: number
@@ -149,6 +159,25 @@ export const isVirtual = (device: string) => /^(play|mic):[1-4]$/.test(device)
 export const isProcess = (id: string) => id.startsWith('process:') || id.startsWith('unbound:process:')
 export const isObs = (id: string) => /^obs:[1-4]$/.test(id)
 export const isAsio = (id: string) => id.startsWith('asio:')
+export const isWasapi = (id: string) => /^(capture|render):.+$/.test(id)
+export const exclusivePeriod = (scene: Scene, id: string) =>
+  scene.wasapiExclusive?.find((item) => item.device === id)?.periodMs
+export function setExclusive(scene: Scene, device: string, periodMs?: WasapiPeriod) {
+  const list = (scene.wasapiExclusive ?? []).filter((item) => item.device !== device)
+  if (periodMs !== undefined) list.push({ device, periodMs })
+  if (list.length) scene.wasapiExclusive = list
+  else delete scene.wasapiExclusive
+}
+export function pruneExclusive(scene: Scene) {
+  if (!scene.wasapiExclusive) return
+  const devices = new Set(scene.nodes.map((n) => n.device))
+  scene.wasapiExclusive = scene.wasapiExclusive.filter((item) => devices.has(item.device))
+  if (!scene.wasapiExclusive.length) delete scene.wasapiExclusive
+}
+export const periodText = (frames: number, rate: number) =>
+  tr('{0} 帧 · {1} ms', frames, ((frames * 1000) / rate).toFixed(2))
+export const devicePeriodText = (d: Device) =>
+  d.active && d.periodFrames && d.streamRate ? periodText(d.periodFrames, d.streamRate) : ''
 export function disabledReason(scene: Scene, id: string) {
   if (scene.backend === 'none' && isVirtual(id)) return tr('当前场景已关闭虚拟音频')
   if (scene.asioEnabled === false && isAsio(id)) return tr('当前场景已关闭 ASIO')
@@ -175,6 +204,7 @@ export function rebind(scene: Scene, nodeId: string, d: Device) {
   if (node.device !== d.id) node.channelMode = 'auto'
   node.device = d.id
   node.deviceName = d.name
+  pruneExclusive(scene)
 }
 export function slotFor(effect: Effect, id: string = uid()): Slot {
   const params = defaultParams(effect.type)
@@ -230,6 +260,7 @@ export function deviceLabel(n: Track, d?: Device) {
   if (isObs(n.device)) return tr('OBS 音频源 · OBS ') + n.device.slice(-1)
   if (isVirtual(n.device)) return d?.name || n.deviceName || tr('当前后端不提供此端点')
   if (isAsio(n.device)) return 'ASIO · ' + (d?.name || n.deviceName || tr('待选择设备'))
+  if (d?.exclusiveMs !== undefined) return tr('WASAPI 独占') + ' · ' + (d.name || n.deviceName)
   if (d?.name || n.deviceName) return 'WASAPI · ' + (d?.name || n.deviceName)
   return (n.kind === 'source' ? tr('物理输入') : tr('物理输出')) + ' · ' + tr('待选择设备')
 }
@@ -437,6 +468,23 @@ export function checkScene(scene: Scene) {
           : !isNative(p) && p.buses.length > 0)
       )
         throw Error(tr('插件或辅助总线无效'))
+    }
+  }
+  if (scene.wasapiExclusive !== undefined) {
+    const devices = new Set<string>()
+    if (!Array.isArray(scene.wasapiExclusive) || scene.wasapiExclusive.length > 256)
+      throw Error(tr('WASAPI 独占设置无效'))
+    for (const item of scene.wasapiExclusive) {
+      if (
+        !item ||
+        typeof item.device !== 'string' ||
+        !isWasapi(item.device) ||
+        !scene.nodes.some((n) => n.kind !== 'mixer' && n.device === item.device) ||
+        devices.has(item.device) ||
+        !wasapiPeriods.includes(item.periodMs)
+      )
+        throw Error(tr('WASAPI 独占设置无效'))
+      devices.add(item.device)
     }
   }
   const seen = new Set<string>()

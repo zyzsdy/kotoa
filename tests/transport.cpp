@@ -171,6 +171,92 @@ void drift(int ppm) {
     queue.take(out.data(), 240);
     CHECK(out[0].l == 0 && out.back().r == 0);
 }
+
+void exclusiveTiming() {
+    // Model two independent event clocks. The device drifts relative to the
+    // graph and occasionally wakes 0.5-1 ms late. ASIO can supply a multi-slice
+    // burst instead of the normal timer quantum. No actual devices are opened.
+    struct Timing {
+        unsigned period, burst;
+        bool switchMonitor = false;
+    };
+    for (auto [period, burst, switchMonitor] : {Timing{48u, 0u},
+                                                {128u, 0u},
+                                                {144u, 0u},
+                                                {240u, 0u},
+                                                {480u, 0u},
+                                                {960u, 0u},
+                                                {48u, 120u},
+                                                {144u, 120u},
+                                                {240u, 120u},
+                                                {480u, 120u},
+                                                {128u, 128u},
+                                                {128u, 1024u},
+                                                {240u, 240u, true},
+                                                {480u, 240u, true}}) {
+        for (int ppm : {-250, 250}) {
+            auto engine = burst ? burst : 240u;
+            std::atomic<unsigned> external{burst};
+            ClockFifo capture(&external), playback(&external);
+            capture.setPeriod(period, ClockFifo::Mode::exclusiveCapture);
+            playback.setPeriod(period, !switchMonitor && period <= 240 ? ClockFifo::Mode::fastMonitor
+                                                                       : ClockFifo::Mode::exclusivePlayback);
+            std::array<ClockFifo::Pair, maxBlock> source, copy;
+            source.fill({.25f, -.125f});
+            auto move = [&](ClockFifo& from, ClockFifo& to, unsigned frames, bool steady) {
+                while (frames > 0) {
+                    const auto n = std::min<unsigned>(frames, maxBlock);
+                    from.take(copy.data(), n);
+                    if (steady && (copy[0].l != .25f || copy[n - 1].r != -.125f)) {
+                        std::cerr << "period " << period << ", render " << engine << ", skew " << ppm
+                                  << (&from == &capture ? ", capture" : ", playback") << ", fill "
+                                  << from.fill() << ", underruns " << from.underruns << ", overruns "
+                                  << from.overruns << "\n";
+                        CHECK(false);
+                    }
+                    to.push(source.data(), n);
+                    frames -= n;
+                }
+            };
+            double tick = 0, next = switchMonitor ? 0 : 19;
+            unsigned events = 0;
+            const auto duration = (switchMonitor ? 80 : 30) * clockRate;
+            while (tick < duration) {
+                if (tick < next + (events % 131 == 0 ? (switchMonitor ? 48 : 24) : 0)) {
+                    external = engine;
+                    move(capture, playback, engine, tick > clockRate);
+                    // A second output using a fixed period stays connected
+                    // while a minimum-period monitor starts and stops.
+                    if (switchMonitor) engine = int(tick / (5 * clockRate)) % 2 ? 120u : 240u;
+                    tick += engine;
+                } else {
+                    move(playback, capture, period, next > clockRate);
+                    next += period * (1. + ppm * .000001);
+                    ++events;
+                }
+            }
+            CHECK(!capture.errors && !playback.errors);
+        }
+    }
+    // An isolated monitor can start earlier without changing the shared FIFO.
+    ClockFifo shared, exclusive;
+    shared.setPeriod(480);
+    exclusive.setPeriod(144, ClockFifo::Mode::exclusiveCapture);
+    std::array<ClockFifo::Pair, 480> source{}, out{};
+    source.fill({.25f, -.25f});
+    shared.push(source.data(), 480);
+    exclusive.push(source.data(), 480);
+    shared.take(out.data(), 240);
+    CHECK(out[0].l == 0);
+    exclusive.take(out.data(), 240);
+    CHECK(out[0].l == .25f);
+    exclusive.discard();
+    exclusive.setPeriod(480);
+    exclusive.push(source.data(), 480);
+    exclusive.take(out.data(), 240);
+    CHECK(out[0].l == 0);
+    std::cout << "Exclusive duplex timing, independent clocks and return to shared mode passed\n";
+}
 } // namespace
 int main() {
     verifyEndpoints();
@@ -178,4 +264,5 @@ int main() {
     packetEdges();
     drift(-250);
     drift(250);
+    exclusiveTiming();
 }

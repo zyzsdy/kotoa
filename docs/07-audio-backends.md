@@ -13,8 +13,8 @@
 - [Racks.cpp](../native/Racks.cpp) 按插件类型、采样率、主声道和辅助总线布局分配实例。同一场景内的不同槽位不能共用同一实例。切换时先记录当前设置，再在原实例上更新目标场景的参数。VST2、VST3 的完整快照按场景、槽位和插件类型存储，内容相同的快照可共用内存。公开参数能还原完整设置时只更新参数，插件私有设置需要调用状态恢复接口。切换失败时回滚，若插件拒绝回滚则安全静音。
 - [Graph.cpp](../engine/Graph.cpp) 只为活动路由保留处理图。结构相同、插件分配及延迟不变时原地更新控制量。调整连线、声道格式或补偿延迟时按需重建路由，复用兼容的处理器。状态交接时不同时渲染新旧图，同一实例每块只处理一份音频。输出用最长 48 帧平滑衔接。若控制线程仍在处理插件，音频回调继续服务设备并淡出至静音。切换时清空宿主重采样、补偿缓冲和内置效果历史，第三方插件的尾音由插件自行管理。
 - [ProcessCapture.cpp](../native/ProcessCapture.cpp) 合并有窗口的应用和 WASAPI 播放会话。以可执行文件完整路径识别来源，独立同名实例再用 PID 和创建时间区分。通过 [Windows 应用回环接口](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/)捕获目标及子进程。支持 Build 20348 起的系统。进程结束、目标无效或访问失败时停止采集，禁止回退到默认设备或全桌面。浏览器标签、应用内部不同音轨和受保护内容无法保证分别捕获。
-- [Devices.cpp](../native/Devices.cpp) 在单独线程打开共享模式 WASAPI 端点。枚举、场景绑定和真正打开音频流分开执行。应用音频、物理设备与 OBS 输出在三种后端下均可配合使用。后端管理的原始端点不会同时列为普通输入和输出，避免绕过逻辑路由造成回授。
-- [物理设备格式](https://learn.microsoft.com/en-us/windows/win32/coreaudio/pkey-audioengine-deviceformat)来自 Windows 的共享模式端点属性。只读取属性不会启动采集。连接时用 [GetMixFormat](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-getmixformat) 判断音频引擎声道数，也可在端点未提供属性时补充显示。应用请求 48 kHz 浮点流。单声道输入在进入路由图前复制到双侧，单声道输出在所有引用求和后取左右平均。两声道及以上设备请求立体声流，交给 WASAPI 做格式转换。
+- [Devices.cpp](../native/Devices.cpp) 在单独线程打开 WASAPI 端点，物理输入和输出默认共享，可分别选择独占。枚举、场景绑定和真正打开音频流分开执行。应用音频、物理设备与 OBS 输出在各后端下均可配合使用。后端管理的原始端点不会同时列为普通输入和输出，避免绕过逻辑路由造成回授。
+- [物理设备格式](https://learn.microsoft.com/en-us/windows/win32/coreaudio/pkey-audioengine-deviceformat)来自 Windows 的共享模式端点属性。只读取属性不会启动采集。共享连接时用 [GetMixFormat](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-getmixformat) 判断音频引擎声道数，也可在端点未提供属性时补充显示。共享模式请求 48 kHz 浮点流。单声道输入在进入路由图前复制到双侧，单声道输出在所有引用求和后取左右平均。两声道及以上设备请求立体声流，交给 WASAPI 做格式转换。
 - [声道控制](../engine/Graph.cpp) 在每张设备卡片单独生效。双声道麦克风的原始峰值在提取或合并之前测量。报告两个声道的接口可能只接了一支话筒，短时间一侧安静也可能是正常的立体声内容，因此不根据静音自动改路由。
 - [场景存储](../web/src/sceneStore.ts) 先备份再迁移可辨识的 0.1 预设。原始副本在 WebView2 本地存储的 `kotoa.scenes.v1.v01.<时间>`。保留自定义的测试驱动路由。当前后端保存在场景的 `backend` 中。关闭虚拟后端仅停止虚拟跳线。重新启用时释放新后端接管的 WASAPI 端点，保留其他连接。直接在两个虚拟后端之间切换时，释放所有旧连接，保留节点、插件和连线，等待逐路确认。
 
@@ -25,6 +25,16 @@
 | `banana` | `play:1/2` 为 V1 / V2 | `mic:1/2` 为 B1 / B2 | 用户安装 Banana，Kotoa 调用 Remote API |
 | `native` | `play:1..4` 为 Kotoa Play | `mic:1..4` 为 Kotoa Mic | 隔离测试机，独立驱动需测试签名 |
 | 所有后端 | — | `obs:1..4` 在 OBS 里选相同编号 | 随附的 Kotoa 音频源插件 |
+
+### WASAPI 独占监听
+
+[设置步骤与分路示例](quick-start.md#用-wasapi-独占模式监听)适用于普通 Windows 录音和播放端点。进程回环、已识别的虚拟线缆、Voicemeeter、ASIO 和 OBS 使用原有接口。
+
+- 在场景的 `wasapiExclusive` 中按端点 ID 保存请求周期。没有记录就使用共享，`periodMs` 为 0 表示设备最小周期，手动值可选 5、10 或 20。多张卡片只开一条流。恢复已确认的连接时同时核对端点、模式和请求周期。旧版共享连接不能授权独占，打开失败也不会自动切回共享。仅更改模式和周期不会重建插件链或重启 OBS。
+- [Wasapi.cpp](../native/Wasapi.cpp) 使用 [IsFormatSupported 协商驱动格式](https://learn.microsoft.com/en-us/windows/win32/coreaudio/device-formats)，优先沿用设备的单声道或立体声布局，每种布局优先试 48 kHz。支持 44.1、48、88.2、96、176.4、192 kHz 以及 16、24、32 位 PCM 容器和 32 位浮点。非 48 kHz 的流按累计硬件帧位置重采样。
+- [设备最小周期](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-getdeviceperiod)是请求下限。按 [WASAPI 独占事件模式](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-initialize)以相同的周期和缓冲时长初始化。驱动要求帧对齐时，用调整后的帧数重新激活原设备并重试一次。输出启动前预填一包静音，每次事件传输完整的一包。显示的周期来自实际缓冲帧数和采样率，驱动报告的流延迟只描述这一条流。
+- [ClockFifo.h](../engine/ClockFifo.h) 在图时钟与设备时钟之间按输入、输出各一整包加调度余量预缓冲，并校正时钟偏差。至少一个已打开的播放端点选择最小周期且实际周期不超过 5 ms 时，内部定时器从每 5 ms 处理 240 帧改为每 2.5 ms 处理 120 帧。缩短处理间隔会增加回调次数。选固定周期可保留常规节拍。ASIO 回调接管时仍使用 ASIO 时钟。OBS 始终按 240 帧组包。
+- 自动延迟补偿作用于汇合点。直播母带的插件不会推迟另一条独立分出的干声监听。耳机和 OBS 共用同一条高延迟处理链时，两者都会经过这段处理。
 
 ### ASIO 硬件输入与输出
 
@@ -76,7 +86,7 @@
 
 ### 改动和诊断
 
-- [Timing.h](../native/Timing.h) 用单调高精度时钟确定每个 5 ms 周期的绝对截止时间，按剩余时间单次等待。短调度抖动可以追赶，长时间挂起后重新定位，避免补播旧音频。
+- [Timing.h](../native/Timing.h) 用单调高精度时钟确定每个周期的绝对截止时间，按剩余时间单次等待。5 ms 和 2.5 ms 间切换时沿用上一周期的截止时间。短调度抖动可以追赶，长时间挂起后重新定位，避免补播旧音频。
 - [ClockFifo.h](../engine/ClockFifo.h) 维持按设备包长确定的预缓冲，用小幅速率校正跟随设备。设备报告不连续时标记真实包边界。丢包、过载跳读和欠载恢复用 96 帧（48 kHz 时约 2 ms）的短淡变减小突跳。代价是需要排队预缓冲，画布显示的图内延迟不包含这段时间。
 - 「引擎与设备」显示音频时钟迟到次数、各端点的缓冲帧数、校正 ppm、欠载、溢出和设备断流。首个 WASAPI 包携带的不连续标记单列。重新确认端点后重新计数。若仍有噪声，先看说话时是否有计数增长，再比较关掉噪声门、旁通 VST 插件 和停掉重复监听后的结果。
 
@@ -87,6 +97,7 @@
 | 项目 | 已覆盖 | 待实装验证 |
 | --- | --- | --- |
 | 音频图 | 两个真实前端预设的主路、回传隔离、侧链、预推子和监听 | 真人通话、直播听感 |
+| WASAPI 独占 | 模拟驱动收发、格式与缓冲对齐、静音、占用与断流、重连授权、独立监听与 40 ms 直播插件分路、OBS 连续组包 | 实机格式、最小周期、持续负载、往返延迟与听感 |
 | ASIO | 模拟 16 入 16 出、独立单声道和分组立体声、六种采样率、固定及可变缓冲、回调内路由、重启恢复、故障静音、本机 ASIO4ALL 静音收发 | 厂商声卡的物理端口、外部同步、驱动面板、热插拔、硬件回环往返和长时间高负载 |
 | 缓冲 | ±250 ppm 各 30 分钟模拟，10 ms 突发和抖动，240 个不连续位置，溢出和欠载恢复，5 s 实时节拍 | 不同 USB 控制器、长时间录制负载 |
 | 场景切换 | 模拟录音及播放端点、内置声道选择、测试 VST2 和 VST3。核对 102 个场景的实例创建和初始化次数、公开与私有参数、连续切换、回滚、设备复用、手动停止、重插与重启 | 实际声卡、第三方插件的资源占用与现场切换听感 |
@@ -111,10 +122,13 @@
 
 ### 需要明确设备名称的可选探针
 
-在源码根目录使用下列命令。仅在设备所有者同意后运行。第一条只检验时序，第二条使用指定播放端运行单独测试进程，发送约 5 秒峰值为 −114 dBFS 的测试信号，并只捕获该进程。两条命令都不改变音量和系统默认设备。没有唯一匹配时直接退出。
+只做离线验证时，运行 `ctest --test-dir 'build/desktop' -R '^(wasapi-exclusive|audio-clock|transport)$' --output-on-failure`。它使用模拟设备和隔离的 OBS 通道，不开麦、不发声。
+
+下列探针会打开真实设备，仅在设备所有者同意且不影响直播时使用。前两条只检验时序，采集后立即丢弃，输出全零。第二条会独占指定的耳机，最后两个参数分别控制输入和输出，可填 `shared`、`min`、`5`、`10` 或 `20`。第三条使用指定播放端运行单独测试进程，发送约 5 秒峰值为 −114 dBFS 的测试信号，并只捕获该进程。命令都不改变音量和系统默认设备。没有唯一匹配时直接退出。
 
 ```powershell
 & '.\build\desktop\audio_probe.exe' --silent-timing '麦克风 (UGREEN USB MIC-CM592)' '扬声器 (Realtek USB Audio)' 60
+& '.\build\desktop\audio_probe.exe' --exclusive-timing '麦克风完整名称' '监听耳机完整名称' 60 shared min
 & '.\build\desktop\process_probe.exe' --test-app '扬声器 (Realtek USB Audio)'
 ```
 
