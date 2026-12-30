@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { defaultParams } from './builtins'
+import { protect, validList } from './shortcuts'
 import {
   checkScene,
   isPhysical,
@@ -161,6 +162,12 @@ export function readScenes(storage: Pick<Storage, 'getItem' | 'setItem'>) {
             upgradeControls(scene)
             if (upgrade(scene)) upgraded = true
             checkScene(scene)
+            if (scene.shortcuts !== undefined) {
+              if (!validList(scene.shortcuts)) {
+                delete scene.shortcuts
+                ++damaged
+              } else protect(scene)
+            }
             const sends = scene.wires.length
             if (upgradeWidth(scene)) {
               movedWidth = true

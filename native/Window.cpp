@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "Session.h"
+#include "Shortcuts.h"
 #include "Profile.h"
 #include "Updates.h"
 #include <future>
@@ -7,6 +8,7 @@
 #include "ObsInstall.h"
 #include <windows.h>
 #include <windowsx.h>
+#include <wtsapi32.h>
 #include <shellapi.h>
 #include <shlwapi.h>
 #include <dwmapi.h>
@@ -113,6 +115,8 @@ struct Desktop {
     ComPtr<ICoreWebView2Environment> environment;
     Surface main, mini;
     std::unique_ptr<Session> session;
+    std::unique_ptr<Shortcuts> shortcuts;
+    bool locked = false, asleep = false;
     NOTIFYICONDATAW tray{};
     bool barVisible = false, horizontal = false, running = true, trayAdded = false;
     int pinCount = 0, exitCode = 0;
@@ -124,6 +128,10 @@ struct Desktop {
     Desktop(HINSTANCE h, bool automated, bool forceSafe) : instance(h), smoke(automated), safe(forceSafe) {}
     ~Desktop() {
         running = false;
+        if (shortcuts) {
+            if (!smoke) WTSUnRegisterSessionNotification(main.hwnd);
+            shortcuts.reset();
+        }
         if (trayAdded) Shell_NotifyIconW(NIM_DELETE, &tray);
         if (session && !session->shutdown() && !exitCode)
             fatal("连接或插件状态保存失败。请检查用户目录。下次启动将进入安全模式。",
@@ -243,9 +251,26 @@ struct Desktop {
         case WM_TIMER:
             if (!isMini) app->tick();
             return 0;
+        case WM_INPUT:
+            if (!isMini && app->shortcuts) app->shortcuts->raw(reinterpret_cast<void*>(lp));
+            break; // DefWindowProc must clean up foreground raw input.
+        case WM_INPUT_DEVICE_CHANGE:
+            if (!isMini && app->shortcuts && wp == GIDC_REMOVAL) app->shortcuts->keyboardRemoved();
+            break;
+        case WM_WTSSESSION_CHANGE:
+            if (!isMini && app->shortcuts) {
+                if (wp == WTS_SESSION_LOCK) app->locked = true;
+                if (wp == WTS_SESSION_UNLOCK) app->locked = false;
+                app->shortcuts->suspend(app->locked || app->asleep);
+            }
+            break;
         case WM_POWERBROADCAST:
             if (!isMini && app->session && wp == PBT_APMSUSPEND)
                 app->session->suspend(Text::fromUTF8("系统休眠，所有设备已安全静音。唤醒后请逐路确认。"));
+            if (!isMini && app->shortcuts && (wp == PBT_APMSUSPEND || wp == PBT_APMRESUMEAUTOMATIC)) {
+                app->asleep = wp == PBT_APMSUSPEND;
+                app->shortcuts->suspend(app->locked || app->asleep);
+            }
             return TRUE;
         case pickFolderEvent:
             if (!isMini && !app->smoke) app->chooseFolder(wp != 0, lp != 0);
@@ -376,6 +401,18 @@ struct Desktop {
             if (action == "clearClip") session->command(msg);
             return;
         }
+        if (!shortcuts && action == "shortcutConfig" && !smoke) {
+            error([this](const Value& m) { main.send(m); }, Text::fromUTF8("无法监测系统锁屏，已暂停快捷键"));
+            return;
+        }
+        if (shortcuts) {
+            if (action == "shortcutConfig") return shortcuts->configure(msg);
+            if (action == "shortcutLearn") return shortcuts->learn(msg["device"].toString());
+            if (action == "shortcutTyping") return shortcuts->typing(bool(msg["active"]));
+            if (action == "shortcutFeedback") return shortcuts->publish(msg);
+            if (action == "shortcutFailed") return shortcuts->failed(str(msg["source"]));
+            if (action == "sync" && str(msg["scene"]["id"]) != session->currentScene()) shortcuts->reset();
+        }
         if (action == "ready") {
             main.loaded = true;
             if (!smoke) readyAt = GetTickCount64();
@@ -486,6 +523,11 @@ struct Desktop {
     void send(const Value& value) {
         if (!running) return;
         const auto type = value["type"].toString();
+        if (type == "releaseShortcuts") {
+            if (shortcuts) shortcuts->reset();
+            return;
+        }
+        if (type == "safety" && bool(value["panic"]) && shortcuts) shortcuts->reset();
         if (type != "miniState") main.send(value);
         if (barVisible && (type == "miniState" || type == "meters")) mini.send(value);
         if (smoke && type == "meters") {
@@ -700,6 +742,13 @@ struct Desktop {
         }
         session = std::make_unique<Session>(
             profile, [this](const Value& v) { send(v); }, safe, !smoke && !storage.fallback);
+        if (smoke) {
+            // No physical input registration in isolated web/host tests.
+            shortcuts = std::make_unique<Shortcuts>(*session, [this](const Value& v) { main.send(v); });
+        } else if (WTSRegisterSessionNotification(main.hwnd, NOTIFY_FOR_THIS_SESSION)) {
+            shortcuts =
+                std::make_unique<Shortcuts>(*session, [this](const Value& v) { main.send(v); }, main.hwnd);
+        }
         SetTimer(main.hwnd, 1, 15, nullptr);
         if (!smoke)
             ShowWindow(main.hwnd, (w > work.right - work.left || h > work.bottom - work.top) ? SW_MAXIMIZE
@@ -748,6 +797,7 @@ struct Desktop {
     }
     void tick() {
         if (!session) return;
+        if (shortcuts) shortcuts->tick();
         session->tick();
         if (update.valid() && update.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
             const auto result = update.get();
@@ -844,12 +894,22 @@ struct Desktop {
             capture(main, "about.png");
             phase = 14;
         }
-        if (phase == 14 && captured == 8 && hasLevels && telemetry > 60) {
+        if (phase == 14 && captured == 8) {
+            main.send(object({{"type", "capture"}, {"view", "shortcuts"}}));
+            readyAt = now;
+            phase = 15;
+            return;
+        }
+        if (phase == 15 && age > 600) {
+            capture(main, "shortcuts.png");
+            phase = 16;
+        }
+        if (phase == 16 && captured == 9 && hasLevels && telemetry > 60) {
             report(Text::fromUTF8("OK · frames ") + Text(juce::int64(session->frames())) +
                        Text::fromUTF8(" · meter messages ") + Text(telemetry) +
                        (dragRegions ? " | WebView drag regions" : " | native drag fallback"),
                    0);
-            phase = 15;
+            phase = 17;
         }
     }
 };

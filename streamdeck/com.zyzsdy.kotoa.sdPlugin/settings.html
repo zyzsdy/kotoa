@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Kotoa</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font:
+          12px 'Segoe UI',
+          sans-serif;
+        color: #ddd;
+      }
+      body {
+        margin: 8px 14px;
+        background: #2d2d2d;
+      }
+      label {
+        display: grid;
+        grid-template-columns: 86px 1fr;
+        gap: 8px;
+        align-items: center;
+        margin: 8px 0;
+      }
+      label[hidden] {
+        display: none;
+      }
+      input,
+      button,
+      select {
+        font: inherit;
+        color: #fff;
+        padding: 6px;
+        background: #414141;
+        border-radius: 4px;
+        border: 1px solid #555;
+        min-width: 0;
+      }
+      button {
+        cursor: pointer;
+        background: #196783;
+      }
+      p {
+        line-height: 1.5;
+        color: #bbb;
+      }
+      #state {
+        color: #66d8f5;
+        overflow-wrap: anywhere;
+      }
+    </style>
+  </head>
+  <body>
+    <strong>Kotoa</strong> · <span id="state">…</span>
+    <label id="rotation"
+      ><span></span
+      ><select id="dial"></select
+    ></label>
+    <label
+      ><span></span
+      ><select id="button"></select
+    ></label>
+    <hr />
+    <label><span></span><input id="host" value="127.0.0.1" /></label>
+    <label><span></span><input id="port" type="number" min="1024" max="65535" value="17839" /></label>
+    <label><span></span><input id="token" type="password" autocomplete="off" /></label>
+    <button id="connect"></button>
+    <p id="help"></p>
+    <script src="settings.js"></script>
+  </body>
+</html>

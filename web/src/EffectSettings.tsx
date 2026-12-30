@@ -13,7 +13,7 @@ import {
 import { tr, hostText } from './i18n'
 import { iconHint } from './Tooltip'
 import { formatOf, localFault, nameOf, type Slot, type Track } from './model'
-import { bypass, close, setEffectParams, useStudio } from './studio'
+import { bypass, close, setEffectParams, shortcutMenu, useStudio } from './studio'
 import { tint } from './Controls'
 
 function EqualizerCurve({ params, rate }: { params: BuiltinParams; rate: number }) {
@@ -112,7 +112,7 @@ function Parameter({
 
 function ChannelOptions({ slot, change }: { slot: Slot; change: (value: number) => void }) {
   return (
-    <div className="mono-options" role="group" aria-label={tr('声道模式')}>
+    <div className="mono-options" data-param="mode" role="group" aria-label={tr('声道模式')}>
       {channelModes.slice(1).map((mode, i) => {
         const selected = slot.params!.mode === i
         return (
@@ -151,7 +151,14 @@ export function EffectSettings({ node: n, slot: p }: { node: Track; slot: Slot }
     } as Record<string, string>
   )[p.type]
   return (
-    <div className="effect-settings" style={tint(n.color)}>
+    <div
+      className="effect-settings"
+      style={tint(n.color)}
+      onContextMenu={(e) => {
+        const arg = (e.target as Element).closest<HTMLElement>('[data-param]')?.dataset.param
+        if (arg) shortcutMenu({ node: n.id, slot: p.id, plugin: p.type, key: 'param', arg })(e)
+      }}
+    >
       <div className="effect-title">
         <div>
           <h3>{nameOf(p)}</h3>

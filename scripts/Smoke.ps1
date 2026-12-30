@@ -13,7 +13,7 @@ $status = Get-Content -LiteralPath $report.FullName -Encoding UTF8 -Raw
 if ($proc.ExitCode -or $report.LastWriteTimeUtc -lt $start -or $status -notmatch '^OK') {
     throw "Smoke test failed ($($proc.ExitCode)) $status"
 }
-foreach ($name in @('canvas','trace','live','mini','connections','settings','plugins','about')) {
+foreach ($name in @('canvas','trace','live','mini','connections','settings','plugins','about','shortcuts')) {
     $shot = Get-Item -LiteralPath (Join-Path $artifacts "$name.png")
     if ($shot.LastWriteTimeUtc -lt $start -or $shot.Length -lt 2000) { throw "Missing or empty screenshot of $name" }
 }

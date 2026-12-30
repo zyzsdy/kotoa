@@ -29,6 +29,24 @@
 3. 持久混音操作通过 studio 的场景校验、撤销和 sync / ack / reject 路径提交。多参数为一次编辑，连续变化合并。窗口和场景调用现有操作。临时值不进入撤销记录和保存快照。音频线程沿用 Plan 控制参数与淡变，输入解析、网络、磁盘和图形界面都在其外。
 4. Stream Deck 插件和通用客户端使用同一份操作清单与状态反馈。设备端按稳定标识调用，断线显示离线，重连后重新同步，不重放旧命令。外部可用范围限于用户配置的动作。独立连线增益、第三方插件内部参数和自定义脚本留待扩展。
 
+## 扩展现有系统
+
+现有硬件或脚本优先通过[外部控制协议](shortcuts.md#外部控制协议)接入。动作由用户在 Kotoa 内定义，外部只需发送动作 ID、按键状态或数值。设备端不需要保存路由、插件路径或节点索引。
+
+要在源码中增加一种新的控制对象，按以下位置接入。
+
+1. 在 `web/src/shortcuts.ts` 的 `Target` 和 `catalog` 登记稳定标识、名称、类型、取值范围、步长和单位。用 `compatible` 限定允许的模式。操作名称由 `web/src/messages.ts` 提供翻译。
+2. 可保存的混音参数实现 `readTarget` 和 `write`，复用 `applyStep` 的范围检查和组合提交。支持按住时还应在 `native/Session.cpp` 的 `effectiveScene` 应用同样的临时值。只执行一次的命令在 `web/src/shortcutHost.ts` 的 `execute` 调用已有入口。
+3. 增加新输入设备时，在 `native/Shortcuts.cpp` 将按下、松开和断连分别交给 `down`、`release` 和 `cancelPrefix`。连续量发 `value` 或 `delta`。为设备分配独立的来源前缀，并在前端补齐 `validInput`、`inputName`、`overlaps` 和录入界面。
+4. 单独验证桌面和插件联动时，在根目录运行以下命令。桌面测试创建临时用户目录，外部服务限定在本机，不连接实际音频设备。失败时保留该目录用于诊断。
+
+```powershell
+& '.\scripts\Build.ps1'
+Push-Location 'streamdeck'
+try { npm ci; npm test } finally { Pop-Location }
+node 'tests/desktop-shortcuts.mjs' 'build/desktop' 'streamdeck/com.zyzsdy.kotoa.sdPlugin'
+```
+
 ## 接入边界与验收
 
 两个网络服务独立启用，默认关闭。仅本机时只绑定回环。局域网需显式授权，普通 WebSocket 和 OSC 没有传输加密，限可信网络使用。WebSocket 要求访问令牌，OSC 指定允许的发送端。限制报文大小与队列长度。按住操作在连接丢失或超时后撤销，重复的按下信号可保活。禁止记录令牌和未绑定的键盘内容。

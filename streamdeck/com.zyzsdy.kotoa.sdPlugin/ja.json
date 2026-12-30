@@ -1,0 +1,20 @@
+{
+  "Name": "Kotoa",
+  "Description": "Kotoa の配信ミキサーを操作",
+  "Actions": {
+    "com.zyzsdy.kotoa.action": {
+      "Name": "ショートカット",
+      "Tooltip": "ショートカットを実行"
+    },
+    "com.zyzsdy.kotoa.dial": {
+      "Name": "ダイヤル",
+      "Tooltip": "回して値を調整し、押してショートカットを実行",
+      "Encoder": {
+        "TriggerDescription": {
+          "Rotate": "値を調整",
+          "Push": "ショートカットを実行"
+        }
+      }
+    }
+  }
+}

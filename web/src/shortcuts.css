@@ -1,0 +1,393 @@
+/* Input, action and output share the console's channel colours. */
+.preferences.hk-settings {
+  width: min(966px, 96vw);
+  height: min(650px, 92vh);
+  grid-template-columns: 180px minmax(0, 1fr);
+}
+.hk-settings .pref-body {
+  padding: 0;
+  overflow: hidden;
+  gap: 0;
+}
+.hk-head,
+.hk-row,
+.hk-footer,
+.hk-chips,
+.hk-network label,
+.hk-search,
+.hk-check,
+.hk-value {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.hk-head,
+.hk-footer {
+  flex: none;
+  padding: 14px 24px;
+}
+.hk-head {
+  padding-right: 54px;
+  border-bottom: 1px solid var(--line);
+  min-height: 62px;
+}
+.hk-head .seg button {
+  height: 30px;
+  padding-inline: 14px;
+}
+.hk-head > span {
+  color: var(--sub);
+  max-width: 55%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.hk-end {
+  margin-left: auto;
+}
+.hk-grow {
+  flex: 1;
+  min-width: 0;
+}
+.hk-body {
+  padding: 18px 24px;
+  flex: 1;
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+.hk-footer {
+  border-top: 1px solid var(--line);
+  background: var(--raised);
+}
+.hk-footer p {
+  flex: 1;
+  line-height: 1.4;
+}
+.hk-start {
+  max-width: 480px;
+  margin: 7% auto 0;
+}
+.hk-start h3 {
+  font-size: 18px;
+  letter-spacing: -0.35px;
+}
+.hk-start p {
+  margin: 8px 0 22px;
+}
+.hk-start > button:not(.hk-link) {
+  padding: 0 18px;
+  height: 60px;
+  margin-bottom: 9px;
+  width: 100%;
+  gap: 16px;
+  background: var(--raised);
+  text-align: left;
+}
+.hk-start > button:not(.hk-link):hover {
+  background: var(--control);
+  border-color: var(--cyan);
+}
+.hk-start svg,
+.hk-on,
+.hk-binding button[aria-pressed='true'] {
+  color: var(--tap);
+}
+.hk-start button:nth-last-child(2) svg:first-child {
+  color: var(--danger);
+}
+.hk-start button span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hk-start small {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--sub);
+  font-weight: 500;
+}
+.hk-start button svg:last-child {
+  color: var(--muted);
+  width: 16px;
+}
+.hk-settings .hk-link {
+  background: transparent;
+  color: var(--cyan);
+  border: none;
+  height: 26px;
+  font-size: 11.5px;
+  padding: 0 5px;
+}
+.hk-start .hk-link {
+  margin-top: 10px;
+}
+.hk-link svg {
+  color: inherit;
+  max-width: 15px;
+}
+.hk-search {
+  padding-left: 12px;
+  color: var(--sub);
+  background: var(--well);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.hk-search input {
+  flex: 1;
+  border: none;
+  color: var(--text);
+}
+.hk-group {
+  margin-top: 17px;
+}
+.hk-group > .hk-row {
+  margin: 6px 0;
+}
+.hk-group strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hk-group small {
+  color: var(--sub);
+}
+.hk-binding {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-top: 1px solid var(--line);
+  padding: 3px 0 3px 5px;
+}
+.hk-binding.off .hk-summary {
+  opacity: 0.56;
+}
+.hk-binding.recent {
+  box-shadow: inset 2px 0 var(--tap);
+}
+.hk-binding .hk-summary {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1.4fr) minmax(112px, 0.8fr) minmax(0, 1fr);
+  text-align: left;
+  gap: 12px;
+  background: transparent;
+  border: none;
+  height: auto;
+  min-height: 53px;
+  padding: 7px;
+}
+.hk-summary b,
+.hk-summary small,
+.hk-summary kbd {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hk-summary small {
+  margin-top: 5px;
+  font-size: 11px;
+  font-weight: 500;
+}
+.hk-summary small.red {
+  color: var(--danger);
+}
+.hk-summary > span:nth-child(2) {
+  color: var(--sub);
+  font-weight: 500;
+  white-space: normal;
+}
+.hk-summary kbd,
+.hk-chips button {
+  padding: 4px 7px;
+  background: var(--well);
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  font: 550 11px var(--mono);
+  width: fit-content;
+  max-width: 100%;
+}
+.hk-summary kbd {
+  margin: 3px 0 3px auto;
+}
+.hk-fields {
+  align-items: flex-end;
+  margin-bottom: 18px;
+}
+.hk-fields label {
+  display: grid;
+  gap: 7px;
+  color: var(--sub);
+}
+.hk-fields input,
+.hk-fields select {
+  width: 100%;
+  color: var(--text);
+}
+.hk-fields select {
+  min-width: 130px;
+}
+.hk-settings input:not([type='checkbox']),
+.hk-settings select {
+  height: 34px;
+}
+.hk-settings input[type='checkbox'] {
+  accent-color: var(--cyan);
+  margin: 0;
+  cursor: pointer;
+}
+.hk-inputs,
+.hk-network {
+  border: 1px solid var(--line);
+  background: var(--raised);
+  border-radius: 10px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.hk-inputs .seg button {
+  height: 28px;
+  padding-inline: 10px;
+  font-size: 11.5px;
+}
+.hk-inputs .hk-check {
+  margin-left: auto;
+  gap: 6px;
+}
+.hk-inputs p {
+  font-size: 11.5px;
+}
+.hk-pad,
+.hk-chips {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.hk-pad button {
+  font: 600 11px var(--mono);
+  padding-inline: 8px;
+  height: 26px;
+}
+.hk-pad button[aria-pressed='true'],
+button.hk-learning {
+  color: var(--cyan);
+  border-color: var(--cyan);
+}
+.hk-inputs code {
+  font: 550 11px var(--mono);
+  color: var(--sub);
+  overflow-wrap: anywhere;
+}
+.hk-chips button {
+  color: var(--tap);
+  height: 28px;
+  overflow: hidden;
+}
+.hk-chips button:hover {
+  color: var(--danger);
+}
+.hk-steps {
+  margin-bottom: 12px;
+}
+.hk-step {
+  position: relative;
+  padding: 2px 0 6px 20px;
+  border-left: 1px solid var(--border);
+  margin-left: 6px;
+}
+.hk-step:before {
+  content: '';
+  position: absolute;
+  left: -5px;
+  top: 11px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1px solid var(--tap);
+  background: var(--surface);
+}
+.hk-step > .hk-row:first-child {
+  min-height: 26px;
+}
+.hk-step:last-child {
+  border-color: transparent;
+}
+.hk-op {
+  margin: 6px 0 9px;
+  gap: 8px;
+}
+.hk-op small,
+.hk-value {
+  color: var(--sub);
+}
+.hk-settings input[type='number'] {
+  width: 90px;
+  font-family: var(--mono);
+  color: var(--text);
+}
+.hk-value {
+  gap: 4px;
+  font: 500 11px var(--mono);
+}
+.hk-body .hk-warning,
+.hk-footer .hk-warning {
+  color: light-dark(#914b00, #ffbe67);
+}
+.hk-network {
+  padding: 18px;
+}
+.hk-network > div:first-child {
+  font-size: 13px;
+}
+.hk-network > div:first-child span {
+  font: 500 11px var(--mono);
+}
+.hk-network input:not([type='checkbox']) {
+  font: 500 11px var(--mono);
+}
+.hk-network input[type='password'] {
+  letter-spacing: 1px;
+}
+.hk-check {
+  cursor: pointer;
+}
+@media (max-width: 1080px) {
+  .preferences.hk-settings {
+    grid-template-columns: 162px minmax(0, 1fr);
+  }
+  .hk-settings nav {
+    padding-inline: 9px;
+  }
+  .hk-body {
+    padding: 16px;
+  }
+  .hk-row {
+    gap: 7px;
+  }
+}
+
+.device-title button.endpoint-mute {
+  width: 23px;
+  height: 20px;
+  border-radius: 5px;
+  margin: 0;
+  padding: 0;
+  color: var(--tap);
+}
+.device-text .sub button.endpoint-gain {
+  display: inline;
+  height: auto;
+  padding: 0;
+  margin-right: 5px;
+  font: 600 10.5px var(--mono);
+  color: var(--cyan);
+  border: none;
+  background: none;
+}

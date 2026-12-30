@@ -13,6 +13,8 @@ import { exportStorage, storageError } from './preferences'
 import { hostText, tr } from './i18n'
 import { arrange, freePlace, orderedMixers, size, snap } from './geometry'
 import { restore, sceneKey } from './sceneStore'
+import { overlay, protect, type Target, type Shortcut } from './shortcuts'
+import { shortcutMessage, refreshShortcuts, startShortcuts } from './shortcutHost'
 import {
   checkScene,
   colors,
@@ -71,7 +73,9 @@ type State = {
   banana: boolean
   bananaConnected: boolean
   processCapture: boolean
-  global?: 'general' | 'plugins' | 'about'
+  global?: 'general' | 'plugins' | 'about' | 'shortcuts'
+  shortcutTarget?: Target
+  held: string[]
   maximized: boolean
   profile: string
   defaultProfile: string
@@ -105,6 +109,7 @@ const { scenes, warning, writable, fresh } = mini
   ? { scenes: [template()], fresh: false, warning: '', writable: false }
   : restore()
 let state: State = {
+  held: [],
   scenes,
   scene: scenes[0],
   selected: scenes[0].nodes.some((n) => n.id === 'music') ? ['music'] : [],
@@ -156,12 +161,17 @@ const subscribe = (fn: () => void) => {
     listeners.delete(fn)
   }
 }
-export const read = () => state
+let visible = state
+export const read = () => visible
+export const baseScene = () => state.scene
 export function useStudio() {
   return useSyncExternalStore(subscribe, read)
 }
 export function patch(p: Partial<State>) {
   state = { ...state, ...p }
+  visible = !state.held.length
+    ? state
+    : { ...state, scene: p.scene || p.held ? overlay(state.scene, state.held) : visible.scene }
   listeners.forEach((f) => f())
 }
 let health = { cpu: 0, drops: 0, late: 0, clip: false }
@@ -189,6 +199,13 @@ export function menu(popup: Popup, anchor: HTMLElement | Point) {
   })
 }
 export const close = () => patch({ menu: undefined, dialog: undefined })
+export function shortcutMenu(target: Target) {
+  return (e: React.MouseEvent) => {
+    e.preventDefault()
+    e.stopPropagation()
+    if (!mini) patch({ menu: undefined, global: 'shortcuts', shortcutTarget: target })
+  }
+}
 export const confirmAction = (title: string, body: string, button: string, run: () => void, danger = false) =>
   patch({ menu: undefined, dialog: { kind: 'confirm', title, body, button, run, danger } })
 export const promptText = (title: string, value: string, run: (s: string) => void) =>
@@ -266,6 +283,7 @@ function publish(scene: Scene, remove?: string, copyFrom?: string) {
   if (!native) {
     accepted = scene
     save(scene, remove)
+    refreshShortcuts()
     return
   }
   if (remove) deletions.set(tx, remove)
@@ -273,9 +291,11 @@ function publish(scene: Scene, remove?: string, copyFrom?: string) {
   send('sync', { tx, scene, ...(copyFrom && { copyFrom }) })
 }
 function apply(scene: Scene, remove?: string, copyFrom?: string) {
+  protect(scene)
   const validNode = (id: string) => scene.nodes.some((n) => n.id === id)
   patch({
     scene,
+    ...(scene.id !== state.scene.id && { held: [] }),
     ...(!native && scene.backend !== state.scene.backend ? { devices: virtualDevices(scene.backend) } : {}),
     selected: state.selected.filter(validNode),
     wire: scene.wires.some((w) => w.id === state.wire) ? state.wire : '',
@@ -306,7 +326,26 @@ export function historyStep(forward = false) {
   ;(forward ? past : future).push({ scene: state.scene, structural: entry.structural, time: 0 })
   close()
   patch({ toast: undefined, bad: [] })
-  apply(entry.scene)
+  // Undo audio edits without undoing the operator's shortcut or PTT settings.
+  const restored = structuredClone(entry.scene)
+  restored.shortcuts = state.scene.shortcuts
+  apply(restored)
+}
+export function configureSceneShortcuts(bindings: Shortcut[]) {
+  if (!writable || storageError) {
+    notify(tr('无法保存快捷键设置'), true)
+    return false
+  }
+  const scene = structuredClone(state.scene)
+  scene.shortcuts = bindings
+  apply(scene)
+  return true
+}
+const remoteEdits = new Map<number, string>()
+export function remoteEdit(source: string, change: (scene: Scene) => void, key?: string) {
+  if (!edit(change, false, key)) return false
+  if (native && source.startsWith('ws:')) remoteEdits.set(revision, source)
+  return true
 }
 export function edit(change: (scene: Scene) => void, structural = true, key?: string) {
   if (structural && locked(state)) {
@@ -332,6 +371,13 @@ export function edit(change: (scene: Scene) => void, structural = true, key?: st
 }
 const liveControls = new Set(['db', 'mute', 'pan', 'width', 'swap', 'invert', 'bypass', 'channelMode'])
 export function updateNode(id: string, changes: Partial<Track>, key?: string) {
+  if (
+    'mute' in changes &&
+    state.scene.shortcuts?.some((b) => b.enabled && b.mode === 'ptt' && b.steps[0].some((t) => t.node === id))
+  ) {
+    notify(tr('按住说话正在管理此静音开关'))
+    return false
+  }
   const structural = Object.keys(changes).some((k) => !liveControls.has(k))
   return edit((s) => Object.assign(nodeOf(s, id), changes), structural, key)
 }
@@ -489,6 +535,7 @@ export function switchTo(scene: Scene, copyStates = false, remove?: string) {
     hovered: '',
     impact: '',
     menu: undefined,
+    dialog: undefined,
     faults: {},
     latency: {},
     samples: {},
@@ -515,7 +562,10 @@ export function deleteScene(scene: Scene) {
       if (inFlight.size || !state.scenes.some((item) => item.id === scene.id))
         return notify(tr('场景尚未安全保存，无法删除'), true)
       if (active) switchTo(next, false, scene.id)
-      else save(state.scene, scene.id)
+      else {
+        save(state.scene, scene.id)
+        refreshShortcuts()
+      }
     },
     true,
   )
@@ -534,6 +584,7 @@ export function createScene(copy: boolean) {
         scene.asioBuffer = original.asioBuffer
         scene.nodes = structuredClone(original.nodes)
         scene.wires = structuredClone(original.wires)
+        if (original.shortcuts) scene.shortcuts = structuredClone(original.shortcuts)
       }
       switchTo(scene, copy)
     },
@@ -547,6 +598,10 @@ let waitingForDefaults = native && fresh && !mini
 let lastHealth = 0
 function receive(msg: HostMessage) {
   switch (msg.type) {
+    case 'shortcutLearned':
+    case 'shortcutStatus':
+    case 'shortcut':
+      return shortcutMessage(msg)
     case 'meters': {
       dispatch(msg.levels)
       if (performance.now() - lastHealth > 250) {
@@ -630,6 +685,7 @@ function receive(msg: HostMessage) {
       return
     case 'safety':
       patch({ panic: msg.panic })
+      if (!inFlight.size) refreshShortcuts()
       if (msg.reason) {
         close()
         notify(hostText(msg.reason), true)
@@ -639,6 +695,7 @@ function receive(msg: HostMessage) {
       patch({ editors: [...state.editors.filter((id) => id !== msg.id), ...(msg.open ? [msg.id] : [])] })
       return
     case 'ack': {
+      remoteEdits.delete(msg.tx)
       const scene = inFlight.get(msg.tx)
       if (msg.tx !== 0 && !scene) return
       if (scene) {
@@ -666,10 +723,15 @@ function receive(msg: HostMessage) {
           wireDelay: msg.wireDelay || {},
           latencyChanged: !!msg.latencyChanged,
         })
+        refreshShortcuts()
       }
       return
     }
     case 'reject':
+      if (remoteEdits.has(msg.tx)) {
+        send('shortcutFailed', { source: remoteEdits.get(msg.tx) })
+        remoteEdits.delete(msg.tx)
+      }
       deletions.delete(msg.tx)
       inFlight.delete(msg.tx)
       if (msg.tx === revision) {
@@ -686,6 +748,7 @@ function receive(msg: HostMessage) {
           impact: '',
         })
         if (lastAccepted) save(accepted)
+        refreshShortcuts()
         notify(hostText(msg.error), true, false, msg.path)
       }
       return
@@ -704,7 +767,12 @@ function receive(msg: HostMessage) {
       return
     }
     case 'capture': {
-      if (msg.view === 'general' || msg.view === 'plugins' || msg.view === 'about')
+      if (
+        msg.view === 'general' ||
+        msg.view === 'plugins' ||
+        msg.view === 'about' ||
+        msg.view === 'shortcuts'
+      )
         patch({ menu: undefined, global: msg.view })
       if (msg.view === 'live') patch({ liveView: true })
       if (msg.view === 'trace') toggleTrace('meeting')
@@ -719,6 +787,7 @@ export function start() {
   listen(receive)
   if (mini) send('miniReady')
   else {
+    startShortcuts()
     send('ready')
     if (!waitingForDefaults) {
       // Decode saved presets on the shared processors before audio starts.

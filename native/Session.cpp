@@ -209,8 +209,61 @@ void Session::setVst2Enabled(bool enabled) {
     if (updated) snapshot(0);
 }
 
+namespace {
+// Momentary controls must never leak into a saved scene, plug-in preset or undo
+// entry. Recompose them over the latest accepted edit, including in the mini bar.
+Value effectiveScene(const Value& base, const Value& edits) {
+    if (!edits.isArray() || !edits.size()) return base;
+    auto result = base.clone();
+    for (const auto& edit : items(edits, 2048)) {
+        auto find = [](const Value& list, const Value& id) -> Value {
+            for (auto& item : items(list, 256))
+                if (item["id"] == id) return item;
+            throw GraphError("快捷键目标已失效");
+        };
+        auto n = find(result["nodes"], edit["node"]);
+        const auto key = str(edit["key"]);
+        const auto& value = edit["value"];
+        if (!numeric(value) || !std::isfinite(double(value))) throw GraphError("快捷键参数无效");
+        if (key == "mute" || key == "invert" || key == "swap" || key == "bypass") {
+            put(n, key.c_str(), double(value) != 0.);
+        } else if (key == "db" || key == "width" || key == "pan") {
+            put(n, key.c_str(), value);
+        } else if (key == "slot" || key == "param") {
+            auto slot = find(n["slots"], edit["slot"]);
+            if (slot["type"] != edit["plugin"]) throw GraphError("快捷键目标已失效");
+            if (key == "slot") {
+                put(slot, "bypass", double(value) != 0.);
+            } else {
+                auto params = slot["params"];
+                auto arg = edit["arg"].toString();
+                if (arg.isEmpty() || !params.hasProperty(arg)) throw GraphError("快捷键目标已失效");
+                put(params, arg, value);
+            }
+        } else
+            throw GraphError("快捷键参数无效");
+    }
+    return result;
+}
+} // namespace
+bool Session::setHeld(const Id& scene, const Value& edits) {
+    if (!plan || scene != sceneId) return false;
+    try {
+        const auto graph = parseScene(effectiveScene(last, edits));
+        plan->setControls(graph);
+        held = edits;
+        miniState(horizontal);
+        return true;
+    } catch (const GraphError& e) {
+        held = Value();
+        plan->setControls(parseScene(last));
+        error(post, Text::fromUTF8(e.what()));
+        miniState(horizontal);
+        return false;
+    }
+}
 void Session::sync(const Value& scene, bool force, int tx, const Id& copyFrom) {
-    const auto graph = parseScene(scene);
+    auto graph = parseScene(scene);
     const auto& buffer = scene["asioBuffer"];
     if (scene.hasProperty("asioBuffer") && (!buffer.isInt() || int(buffer) < 0 || int(buffer) > 2048))
         throw GraphError("ASIO 缓冲范围无效");
@@ -241,6 +294,8 @@ void Session::sync(const Value& scene, bool force, int tx, const Id& copyFrom) {
     const bool starting = !plan;
     const bool switching = sceneId != id;
     const bool sameGraph = plan && plan->structurallyEqual(graph);
+    const bool retainHeld = !switching && sameGraph && held.size() > 0;
+    if (retainHeld) graph = parseScene(effectiveScene(scene, held));
     if (!force && !switching && sameGraph && mode == devices.backend && config == devices.asioConfig) {
         plan->setControls(graph);
     } else {
@@ -293,7 +348,10 @@ void Session::sync(const Value& scene, bool force, int tx, const Id& copyFrom) {
     }
     // Rebuild passes last itself. juce::var releases its old object
     // before copying, so self-assignment could destroy the only scene reference.
+    const bool cancelled = !retainHeld && held.size() > 0;
+    if (!retainHeld) held = Value();
     if (&scene != &last) last = scene;
+    if (cancelled) post(object({{"type", "releaseShortcuts"}}));
     snapshot(tx);
     miniState(horizontal);
 }
@@ -451,8 +509,10 @@ int Session::pins() const {
 void Session::miniState(bool row) {
     horizontal = row;
     if (!last.isVoid())
-        post(object(
-            {{"type", "miniState"}, {"scene", last}, {"panic", engine.panic.load()}, {"horizontal", row}}));
+        post(object({{"type", "miniState"},
+                     {"scene", effectiveScene(last, held)},
+                     {"panic", engine.panic.load()},
+                     {"horizontal", row}}));
 }
 void Session::meters() {
     Value levels = array();

@@ -33,6 +33,24 @@ export type AsioState = {
   error?: string
 }
 export type HostMessage =
+  | {
+      type: 'shortcut'
+      id: string
+      phase: 'down' | 'up' | 'fire' | 'cancel' | 'value' | 'delta'
+      epoch: number
+      value: number
+      source: string
+    }
+  | { type: 'shortcutLearned'; input: string }
+  | {
+      type: 'shortcutStatus'
+      ws: number
+      osc: number
+      clients: number
+      dropped: number
+      keyboard: boolean
+      pads: number[]
+    }
   | { type: 'meters'; levels: MeterFrame[]; cpu: number; drops: number; late?: number }
   | { type: 'pluginProgress'; scanning: string }
   | {

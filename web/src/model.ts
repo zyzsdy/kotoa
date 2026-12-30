@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { tr } from './i18n.ts'
+import type { Shortcut } from './shortcuts'
 import { channelModes, defaultParams, validParams, type BuiltinParams, type ChannelMode } from './builtins.ts'
 export type Kind = 'source' | 'mixer' | 'destination'
 export type Backend = 'none' | 'cable' | 'banana' | 'native'
@@ -61,6 +62,7 @@ export type Wire = {
   bus?: number
 }
 export type Scene = {
+  shortcuts?: Shortcut[]
   id: string
   backend: Backend
   asioEnabled?: boolean // Older scenes allowed ASIO without an explicit switch.

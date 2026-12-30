@@ -867,7 +867,7 @@ test('VST picker and skipped modules fit both themes and all locales at minimum 
     for (const lang of ['zh', 'en', 'ja']) {
       await p.locator('.global-trigger').click()
       await p.locator('.preferences select').selectOption(lang)
-      await p.locator('.preferences nav button').nth(1).click()
+      await p.locator('.preferences nav [data-section=plugins]').click()
       await expect(p.locator('.scan-info')).toContainText(/VST3.*1.*VST2.*1/)
       await p.locator('.scan-skipped summary').click()
       await expect(p.locator('.scan-skipped code')).toContainText('旧版.dll')
@@ -1469,4 +1469,57 @@ test('ASIO setup and driver latency fit both themes and three languages at minim
       await reply(p, { type: 'devices', driver: false, devices, asio: ready })
     }
   }
+})
+
+test('remote controls publish confirmed state and ignore old events across scene copies', async ({
+  page: p,
+}) => {
+  await p.locator('.global-trigger').click()
+  await p.locator('nav').getByText('快捷键').click()
+  await p.getByText('外部控制', { exact: true }).click()
+  await p.locator('.hk-network input[type=checkbox]').first().check()
+  await p.getByText('保存设置').click()
+  await p.locator('.hk-head').getByText('快捷键').click()
+  await p.locator('.hk-start button').nth(1).click()
+  await p.locator('.hk-inputs input[type=checkbox]').check()
+  await p.getByRole('button', { name: '保存', exact: true }).click()
+  await p.keyboard.press('Escape')
+  type Snapshot = {
+    epoch: number
+    snapshot: { scene: { id: string }; actions: { id: string; active: boolean }[] }
+  }
+  const status = () =>
+    p.evaluate(() => window.calls.findLast((c) => c.type === 'shortcutFeedback') as unknown as Snapshot)
+  const before = await status()
+  expect(before.snapshot.actions).toHaveLength(1)
+  const trigger: HostMessage = {
+    type: 'shortcut',
+    id: before.snapshot.actions[0].id,
+    epoch: before.epoch,
+    phase: 'fire',
+    source: 'ws:1',
+    value: 1,
+  }
+  await p.evaluate(() => {
+    window.rejectNext = true
+  })
+  await reply(p, trigger)
+  await expect(p.getByRole('status')).toContainText('宿主拒绝')
+  expect((await status()).snapshot.actions[0].active).toBe(false)
+  await reply(p, trigger)
+  await expect.poll(async () => (await status()).snapshot.actions[0].active).toBe(true)
+  await p.locator('.scene').click()
+  await p.getByText('另存为副本', { exact: true }).click()
+  await p.locator('.dialog input').fill('Copy')
+  await p.keyboard.press('Enter')
+  await expect.poll(async () => (await status()).snapshot.scene.id).not.toBe(before.snapshot.scene.id)
+  const copy = await status()
+  expect(copy.snapshot.actions[0].id).toBe(trigger.id)
+  await reply(p, trigger)
+  expect((await status()).snapshot.actions[0].active).toBe(true)
+  await reply(p, { ...trigger, epoch: copy.epoch })
+  await expect.poll(async () => (await status()).snapshot.actions[0].active).toBe(false)
+  await p.locator('.scene').click()
+  await p.locator('.scene-entry').nth(1).locator('.menu-row').click()
+  await expect.poll(async () => (await status()).snapshot.actions[0].active).toBe(true)
 })

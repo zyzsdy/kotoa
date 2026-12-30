@@ -5,6 +5,8 @@
 /.vs/
 /CMakeUserPresets.json
 /web/node_modules/
+/streamdeck/node_modules/
+/streamdeck/*.streamDeckPlugin
 /web/dist/
 /web/test-results/
 /web/playwright-report/

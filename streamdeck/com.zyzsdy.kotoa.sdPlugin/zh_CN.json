@@ -1,0 +1,20 @@
+{
+  "Name": "Kotoa",
+  "Description": "Kotoa 直播混音快捷操作",
+  "Actions": {
+    "com.zyzsdy.kotoa.action": {
+      "Name": "快捷键",
+      "Tooltip": "触发快捷键"
+    },
+    "com.zyzsdy.kotoa.dial": {
+      "Name": "旋钮",
+      "Tooltip": "旋转调节数值，按下触发快捷键",
+      "Encoder": {
+        "TriggerDescription": {
+          "Rotate": "调节数值",
+          "Push": "触发快捷键"
+        }
+      }
+    }
+  }
+}

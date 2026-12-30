@@ -5,13 +5,14 @@ import { mini, send } from './bridge'
 import { wheelDirection } from './Controls'
 import { tr } from './i18n'
 import { nameOf, nodeOf, type Track } from './model'
-import { read, updateNode } from './studio'
+import { read, shortcutMenu, updateNode } from './studio'
 
 export function MixerSwitch({ node: n }: { node: Track }) {
   return (
     <button
       type="button"
       className="mixer-switch"
+      onContextMenu={shortcutMenu({ node: n.id, key: 'bypass' })}
       aria-label={tr('{0} 混音器处理', nameOf(n))}
       aria-pressed={!n.bypass}
       data-hint={
@@ -65,6 +66,7 @@ function Knob({ node: n, control }: { node: Track; control: Dial }) {
       className="knob"
       ref={el}
       data-dial={control}
+      onContextMenu={shortcutMenu({ node: id, key: control })}
       role="slider"
       aria-label={nameOf(n) + ' ' + label}
       aria-valuemin={-100}
@@ -142,6 +144,7 @@ export function StereoControls({ node: n }: { node: Track }) {
       <Knob node={n} control="width" />
       <button
         className="swap"
+        onContextMenu={shortcutMenu({ node: n.id, key: 'swap' })}
         aria-pressed={n.swap}
         data-hint={tr('左右声道互换')}
         data-hint-value={n.swap ? tr('已开启') : tr('已关闭')}
@@ -152,6 +155,7 @@ export function StereoControls({ node: n }: { node: Track }) {
       </button>
       <button
         className="invert"
+        onContextMenu={shortcutMenu({ node: n.id, key: 'invert' })}
         aria-pressed={n.invert}
         data-hint={tr('极性反转（相位反转）')}
         data-hint-value={n.invert ? tr('已开启') : tr('已关闭')}

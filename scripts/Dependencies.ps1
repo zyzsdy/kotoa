@@ -54,5 +54,6 @@ function Install-KotoaPackage {
 if ($Driver) {
     Install-KotoaPackage 'Microsoft.Windows.WDK.x64' '10.0.28000.3231'
 } else {
+    Install-KotoaPackage 'boost' '1.87.0'
     Install-KotoaPackage 'Microsoft.Web.WebView2' '1.0.4443.33'
 }

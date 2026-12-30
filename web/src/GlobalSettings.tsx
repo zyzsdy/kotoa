@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useEffect, useRef } from 'react'
+import { lazy, Suspense, useEffect, useRef } from 'react'
 import {
   AppWindow,
+  Keyboard,
   Info,
   FolderOpen,
   Plus,
@@ -20,6 +21,9 @@ import { hostText, tr } from './i18n'
 import { iconHint } from './Tooltip'
 import { setPreference, usePreferences, type Language } from './preferences'
 import { patch, useStudio, notify } from './studio'
+import './shortcuts.css'
+
+const ShortcutSettings = lazy(() => import('./ShortcutSettings'))
 
 function General() {
   const s = useStudio()
@@ -290,11 +294,13 @@ export function GlobalSettings() {
         role="dialog"
         aria-label={tr('全局设置')}
         aria-modal="true"
-        className="preferences"
+        className={'preferences' + (s.global === 'shortcuts' ? ' hk-settings' : '')}
         ref={box}
         onKeyDown={(e) => {
           if (e.key !== 'Tab') return
-          const all = box.current!.querySelectorAll<HTMLElement>('button:not(:disabled),select,summary')
+          const all = box.current!.querySelectorAll<HTMLElement>(
+            'button:not(:disabled),select:not(:disabled),input:not(:disabled),summary',
+          )
           const first = all[0],
             last = all[all.length - 1]
           if (e.shiftKey && e.target === first) {
@@ -312,12 +318,14 @@ export function GlobalSettings() {
           {(
             [
               ['general', AppWindow, tr('常规')],
+              ['shortcuts', Keyboard, tr('快捷键')],
               ['plugins', Plug, tr('VST 插件')],
               ['about', Info, tr('关于与更新')],
             ] as const
           ).map(([key, Icon, label]) => (
             <button
               key={key}
+              data-section={key}
               className={s.global === key ? 'active' : ''}
               aria-pressed={s.global === key}
               onClick={() => patch({ global: key })}
@@ -328,7 +336,17 @@ export function GlobalSettings() {
           ))}
         </nav>
         <div className="pref-body">
-          {s.global === 'general' ? <General /> : s.global === 'plugins' ? <Plugins /> : <About />}
+          {s.global === 'general' ? (
+            <General />
+          ) : s.global === 'plugins' ? (
+            <Plugins />
+          ) : s.global === 'shortcuts' ? (
+            <Suspense fallback={<p>{tr('快捷键')}…</p>}>
+              <ShortcutSettings key={s.scene.id} />
+            </Suspense>
+          ) : (
+            <About />
+          )}
         </div>
         <button {...iconHint(tr('关闭设置'))} className="icon close-settings" onClick={dismiss}>
           <X size={18} />

@@ -49,18 +49,23 @@
 拖动顶栏的 Kotoa 图标或空白区域移动窗口。把鼠标停在图标上可以查看操作名称。点击右上角的全局设置按钮可打开以下页面。
 
 - **常规**　选择浅色、深色或跟随系统，切换简体中文、English 和日本語。主题和语言默认跟随系统。也可在这里选择本机用户目录。
+- **[快捷键与外部控制](docs/shortcuts.md)**（源码版）　通过后台键盘、XInput 手柄、Stream Deck、OSC 或 WebSocket 操作混音器、插件、场景与窗口。支持按住说话、临时调整、循环和一键多动作。网络默认关闭。
 - **VST 插件**　启用或停用 VST2，管理扫描目录，查看跳过的模块及原因。添加效果器时可按厂商或分类浏览，用星标、侧链和备注筛选。参阅[插件设置和排查](docs/quick-start.md#使用-vst2-和-vst3)。
 - **[关于与更新](docs/screenshots/about.png)**　查看版本、许可与开源致谢。点击「检查更新」时才访问 [GitHub 最新正式版](https://github.com/zyzsdy/kotoa/releases/latest)，从网页重定向读取版本标签。仅提示有无更新，由用户自行下载。
 
 ## 在 Windows 从源码构建
 
-本轮环境为 Visual Studio 2022、MSVC x64、Windows SDK、CMake 3.29、Ninja、PowerShell 7、Node.js 24、npm 11 和 Microsoft Edge。安装 VS 的「使用 C++ 的桌面开发」及 CMake 工具。构建脚本自动进入开发环境，按锁文件恢复 npm 包，使用 NuGet 获取 WebView2 SDK，按 SHA-256 校验 JUCE 和 FST。第一次构建需要联网。
+本轮环境为 Visual Studio 2022、MSVC x64、Windows SDK、CMake 3.29、Ninja、PowerShell 7、Node.js 24、npm 11 和 Microsoft Edge。安装 VS 的「使用 C++ 的桌面开发」及 CMake 工具。构建脚本自动进入开发环境，按锁文件恢复 npm 包，使用 NuGet 获取 WebView2 SDK 和 Boost 头文件，按 SHA-256 校验 JUCE 和 FST。第一次构建需要联网。
 
 在项目根目录运行以下任一命令。
 
 ```powershell
 # 桌面程序，输出 build\desktop\Kotoa.exe
 & '.\scripts\Build.ps1'
+
+# 单独构建 Stream Deck 插件，输出 build\com.zyzsdy.kotoa.streamDeckPlugin
+Push-Location 'streamdeck'
+try { npm ci; npm run pack -- --force --no-update-check } finally { Pop-Location }
 
 # 桌面、自动化测试、应用包和项目源码包
 & '.\scripts\Build.ps1' -Check -Package

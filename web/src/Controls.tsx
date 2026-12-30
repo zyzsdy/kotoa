@@ -29,6 +29,7 @@ import {
   promptText,
   read,
   select,
+  shortcutMenu,
   toggleTrace,
   updateNode,
   useStudio,
@@ -325,6 +326,7 @@ export function Fader({
       aria-valuemax={12}
       aria-valuenow={n.db}
       aria-valuetext={dbText(n.db)}
+      onContextMenu={shortcutMenu({ node: n.id, key: 'db' })}
       data-hint={tr('输出增益')}
       data-hint-value={dbText(n.db)}
       data-hint-detail={tr('双击归零 · 滚轮调节 · 按住 Shift 微调 0.1 dB')}
@@ -391,6 +393,7 @@ export function Mute({
     <button
       aria-label={nameOf(n) + (n.mute ? tr(' 取消静音') : tr(' 静音'))}
       aria-pressed={n.mute}
+      onContextMenu={shortcutMenu({ node: n.id, key: 'mute' })}
       className={'mute ' + (n.mute ? 'active ' : '') + (large ? 'big' : '')}
       onClick={() => updateNode(n.id, { mute: !n.mute })}
     >
@@ -544,6 +547,12 @@ export function EndpointCard({ node: n }: { node: Track }) {
   const status = guardState(s, n),
     list = refs(s.scene, n)
   const source = n.kind === 'source'
+  const controls = s.scene.shortcuts
+    ?.filter((b) => b.enabled)
+    .flatMap((b) => b.steps.flat())
+    .filter((t) => t.node === n.id)
+  const showMute = n.mute || controls?.some((t) => t.key === 'mute')
+  const showGain = n.db !== 0 || controls?.some((t) => t.key === 'db')
   const label = deviceLabel(n, d)
   const subtitle =
     native && isObs(n.device) && status === 'online'
@@ -562,6 +571,17 @@ export function EndpointCard({ node: n }: { node: Track }) {
         <div className="device-text">
           <div className="device-title">
             <Name node={n} />
+            {showMute && (
+              <button
+                className={'mute endpoint-mute' + (n.mute ? ' active' : '')}
+                aria-pressed={n.mute}
+                onContextMenu={shortcutMenu({ node: n.id, key: 'mute' })}
+                {...iconHint(nameOf(n) + (n.mute ? tr(' 取消静音') : tr(' 静音')))}
+                onClick={() => updateNode(n.id, { mute: !n.mute })}
+              >
+                {n.mute ? <VolumeX size={13} /> : <Volume2 size={13} />}
+              </button>
+            )}
             {list.length > 1 && (
               <button
                 className="references"
@@ -575,6 +595,16 @@ export function EndpointCard({ node: n }: { node: Track }) {
             {isPhysical(n.device) && <ChannelPicker node={n} device={d} />}
           </div>
           <div className="sub" data-hint={label}>
+            {showGain && (
+              <button
+                className="endpoint-gain"
+                {...iconHint(tr('双击归零'))}
+                onContextMenu={shortcutMenu({ node: n.id, key: 'db' })}
+                onDoubleClick={() => adjust(n.id, 0)}
+              >
+                {dbText(n.db)}
+              </button>
+            )}
             {subtitle}
           </div>
         </div>

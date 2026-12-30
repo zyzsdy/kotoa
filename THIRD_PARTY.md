@@ -13,6 +13,8 @@ Kotoa 本项目代码选择 [GNU Affero General Public License v3.0](LICENSE)（
 
 | 组件 | 项目中的用途 | 上游声明 |
 | --- | --- | --- |
+| [Boost 1.87.0](https://www.nuget.org/packages/boost/1.87.0) | Asio 和 Beast 头文件，用于 OSC 及 WebSocket | [Boost Software License 1.0](https://www.boost.org/LICENSE_1_0.txt) |
+| [Stream Deck](https://docs.elgato.com/streamdeck/sdk/references/websocket/plugin/) | 独立插件使用 Stream Deck 提供的 Node.js 运行环境和 WebSocket 接口。Elgato CLI 与 ws 仅用于开发和测试 | 开发依赖见 `streamdeck/package-lock.json`，未随插件分发 |
 | [JUCE 9.0.7](https://github.com/juce-framework/JUCE/releases/tag/9.0.7) | VST2 / VST3 宿主和插件编辑器 | 本项目采用 AGPLv3 选项。见 `licenses/JUCE/LICENSE.md`，框架所含依赖见同目录 `JUCE.spdx.json` |
 | [FST 0.177.0](https://git.iem.at/zmoelnig/FST/-/tree/v0.177.0) | 为 JUCE 提供 VST2 兼容接口头文件 | GPL-3.0-or-later，见 `licenses/FST/LICENSE` 和 `licenses/FST/README.md` |
 | [Steinberg VST3 SDK](https://github.com/steinbergmedia/vst3sdk) | 使用 JUCE 随附的 SDK | `licenses/VST3/LICENSE.txt`，MIT |

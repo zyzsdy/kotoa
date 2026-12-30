@@ -1,0 +1,17 @@
+{
+  "name": "kotoa-streamdeck",
+  "version": "1.0.0",
+  "description": "Stream Deck integration for Kotoa",
+  "scripts": {
+    "test": "node --test test.mjs",
+    "validate": "streamdeck validate com.zyzsdy.kotoa.sdPlugin",
+    "pack": "streamdeck pack com.zyzsdy.kotoa.sdPlugin --output ../build"
+  },
+  "license": "AGPL-3.0-only",
+  "type": "commonjs",
+  "private": true,
+  "devDependencies": {
+    "@elgato/cli": "^1.10.8",
+    "ws": "^8.23.4"
+  }
+}

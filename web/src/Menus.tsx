@@ -7,6 +7,7 @@ import {
   Check,
   Copy,
   FilePlus2,
+  Keyboard,
   PencilLine,
   Play,
   Plus,
@@ -285,10 +286,28 @@ function SceneMenu() {
 function Context({ n, id }: { n: Track; id?: string }) {
   const s = useStudio()
   const p = n.slots.find((f) => f.id === id)
+  const shortcuts = (
+    <button
+      className="menu-row"
+      onClick={() =>
+        patch({
+          menu: undefined,
+          global: 'shortcuts',
+          shortcutTarget: p
+            ? { node: n.id, key: 'slot', slot: p.id, plugin: p.type }
+            : { node: n.id, key: 'mute' },
+        })
+      }
+    >
+      <Keyboard />
+      {tr('绑定快捷键')}
+    </button>
+  )
   if (p)
     return (
       <>
         <h4>{nameOf(p)}</h4>
+        {shortcuts}
         <button className="menu-row" onClick={(e) => openEffect(n, p.id, e.currentTarget)}>
           <SlidersHorizontal />
           {isNative(p) ? tr('打开插件窗口') : tr('调整参数')}
@@ -320,6 +339,7 @@ function Context({ n, id }: { n: Track; id?: string }) {
   return (
     <>
       <h4>{nameOf(n)}</h4>
+      {shortcuts}
       <button className="menu-row" disabled={locked(s)} onClick={() => rename(n)}>
         <PencilLine />
         {tr('重命名')}

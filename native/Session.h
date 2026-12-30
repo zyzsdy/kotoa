@@ -16,6 +16,8 @@ class Session {
     void tick();
     void addPluginFolder(const File& file) { plugins.changeFolders(file); }
     void suspend(const Text& reason);
+    bool setHeld(const Id& scene, const Value& edits);
+    const Id& currentScene() const { return sceneId; }
     bool muted() const { return engine.panic.load(); }
     void miniState(bool horizontal);
     int pins() const;
@@ -44,6 +46,7 @@ class Session {
     std::map<Id, Racks::Rack> scenes;
     std::shared_ptr<Plan> plan;
     Value last;
+    Value held;
     Id sceneId;
     std::atomic<bool> clockFailed{};
     bool clockStopped = false;

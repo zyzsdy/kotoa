@@ -56,8 +56,20 @@ $cableDir = Join-Path $app 'VB-CABLE'
 New-Item -ItemType Directory -Force -Path $cableDir | Out-Null
 $installed += (Copy-Item -LiteralPath $cached -Destination $cableDir -PassThru -Force).FullName
 if (!($installed -match 'kotoa-audio\.dll$')) { throw 'OBS module missing' }
+Push-Location -LiteralPath (Join-Path $Root 'streamdeck')
+try {
+    Invoke-CheckedCommand 'npm.cmd' @('ci','--no-fund','--no-audit')
+    if ($Check) { Invoke-CheckedCommand 'npm.cmd' @('test') }
+    Invoke-CheckedCommand 'npm.cmd' @('run','pack','--','--force','--no-update-check')
+} finally { Pop-Location }
+if ($Check) {
+    Invoke-CheckedCommand 'node.exe' @((Join-Path $Root 'tests\desktop-shortcuts.mjs'),$build,
+        (Join-Path $Root 'streamdeck\com.zyzsdy.kotoa.sdPlugin'))
+}
+$installed += (Copy-Item -LiteralPath (Join-Path $Root 'build\com.zyzsdy.kotoa.streamDeckPlugin') -Destination $app -PassThru -Force).FullName
 $desktop = Write-KotoaArchive "Kotoa-windows-x64-$version.zip" $app 'Kotoa' $installed
 $sourceFiles = @('CMakeLists.txt','.gitattributes','.gitignore','.clang-format','README.md','AGENTS.md','THIRD_PARTY.md','LICENSE',
+    'streamdeck\package.json','streamdeck\package-lock.json','streamdeck\test.mjs',
     'web\index.html','web\package.json','web\package-lock.json','web\tsconfig.json',
     'web\.prettierrc.json','web\playwright.config.ts','web\vite.config.ts') | ForEach-Object { Join-Path $Root $_ }
 foreach ($folder in @('engine','native','driver','obs','tests','docs','scripts','web\src','web\tests','web\public','web\scripts')) {
@@ -68,6 +80,8 @@ foreach ($folder in @('engine','native','driver','obs','tests','docs','scripts',
           Select-Object -ExpandProperty FullName
     }
 }
+$sourceFiles += Get-ChildItem -LiteralPath (Join-Path $Root 'streamdeck\com.zyzsdy.kotoa.sdPlugin') -File |
+    Where-Object { $_.Extension -in '.json','.html','.js','.svg','.png' } | Select-Object -ExpandProperty FullName
 $archives = @($desktop)
 $archives += Write-KotoaArchive "Kotoa-source-$version.zip" $Root "Kotoa-$version" $sourceFiles
 if ($Driver) {

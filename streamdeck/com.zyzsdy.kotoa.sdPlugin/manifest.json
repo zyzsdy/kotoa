@@ -1,0 +1,74 @@
+{
+  "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
+  "UUID": "com.zyzsdy.kotoa",
+  "Name": "Kotoa",
+  "Category": "Kotoa",
+  "CategoryIcon": "action",
+  "Icon": "plugin",
+  "Version": "1.0.0.0",
+  "SDKVersion": 2,
+  "Software": {
+    "MinimumVersion": "7.1"
+  },
+  "Nodejs": {
+    "Version": "24"
+  },
+  "OS": [
+    {
+      "Platform": "windows",
+      "MinimumVersion": "10"
+    }
+  ],
+  "Author": "Zyzsdy",
+  "CodePath": "plugin.js",
+  "Description": "Live controls for Kotoa with state feedback and push to talk.",
+  "Actions": [
+    {
+      "UUID": "com.zyzsdy.kotoa.action",
+      "Name": "Shortcut",
+      "Icon": "action",
+      "Tooltip": "Trigger a Kotoa shortcut",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": false,
+      "PropertyInspectorPath": "settings.html",
+      "States": [
+        {
+          "Image": "key",
+          "TitleAlignment": "bottom",
+          "FontSize": 11
+        },
+        {
+          "Image": "on",
+          "TitleAlignment": "bottom",
+          "FontSize": 11
+        }
+      ]
+    },
+    {
+      "UUID": "com.zyzsdy.kotoa.dial",
+      "Name": "Dial",
+      "Icon": "action",
+      "Tooltip": "Adjust a value and press to trigger a shortcut",
+      "Controllers": [
+        "Encoder"
+      ],
+      "SupportedInMultiActions": false,
+      "PropertyInspectorPath": "settings.html",
+      "States": [
+        {
+          "Image": "key"
+        }
+      ],
+      "Encoder": {
+        "layout": "$B1",
+        "TriggerDescription": {
+          "Rotate": "Adjust value",
+          "Push": "Trigger shortcut"
+        }
+      }
+    }
+  ]
+}
