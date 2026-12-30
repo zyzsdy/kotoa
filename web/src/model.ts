@@ -46,6 +46,7 @@ export type Track = Point & {
   pinned: boolean
   liveOrder?: number
   compact: boolean
+  detailedMeter?: boolean
   collapsed: boolean
   slots: Slot[]
   // The return feed to check for this destination. Empty disables echo warnings.
@@ -375,6 +376,7 @@ export function checkScene(scene: Scene) {
       n.db > 12 ||
       (n.liveOrder !== undefined &&
         (n.kind !== 'mixer' || !Number.isSafeInteger(n.liveOrder) || n.liveOrder < 0)) ||
+      (n.detailedMeter !== undefined && (n.kind !== 'mixer' || typeof n.detailedMeter !== 'boolean')) ||
       !Number.isFinite(n.pan) ||
       Math.abs(n.pan) > 100 ||
       !Number.isFinite(n.width) ||

@@ -149,6 +149,7 @@ it('validates each builtin and rejects invalid controls or damaged parameters', 
     { liveOrder: -1 },
     { liveOrder: 1.5 },
     { liveOrder: '2' },
+    { detailedMeter: 'false' },
     { channelMode: 'left' },
   ]) {
     const scene = template()

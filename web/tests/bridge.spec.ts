@@ -87,12 +87,27 @@ test('rejection rolls back both UI and saved data; asynchronous plugin faults su
   await expect(p.locator('[data-wire="voice-music"]')).toContainText('侧链暂停')
 })
 
-test('mixer scale marks line up with the bars on the canvas and live mixer', async ({ page: p }) => {
+test('canvas meters default to mini and save the selection per mixer, live meters stay detailed', async ({
+  page: p,
+}) => {
   await p.setViewportSize({ width: 1016, height: 672 })
   await p.evaluate(() => document.fonts.ready)
-  const check = async () => {
+  const style = p.getByRole('group', { name: '电平表' })
+  const mini = style.getByRole('button', { name: '迷你' })
+  const detailed = style.getByRole('button', { name: '详细' })
+  await expect(p.locator('.mixer .meter.scaled')).toHaveCount(0)
+  await expect(mini).toHaveAttribute('aria-pressed', 'true')
+  await expect(node(p, 'music').locator('.meter')).toHaveCSS('width', '17px')
+  await expect(node(p, 'master').locator('.controls')).toHaveCSS('height', '52px')
+  await detailed.click()
+  await node(p, 'master').locator('.node-name').click()
+  await expect(mini).toHaveAttribute('aria-pressed', 'true')
+  await detailed.click()
+  await p.reload()
+  await expect(detailed).toHaveAttribute('aria-pressed', 'true')
+  const check = async (count: number) => {
     const meters = p.locator('.meter.scaled')
-    await expect(meters).toHaveCount(5)
+    await expect(meters).toHaveCount(count)
     for (const meter of await meters.all()) {
       await expect(meter.locator('.meter-scale small')).toHaveText(['-6', '-12', '-24', '-48'])
       const positions = await meter.evaluate((el) => {
@@ -107,9 +122,54 @@ test('mixer scale marks line up with the bars on the canvas and live mixer', asy
       expect(positions.map((v) => Math.round(v * 100))).toEqual([90, 80, 60, 20])
     }
   }
-  await check()
+  await check(2)
+  await mini.click()
+  await expect(node(p, 'music').locator('.meter-scale')).toHaveCount(0)
+  await expect(node(p, 'master').locator('.meter-scale')).toHaveCount(1)
+  await p.keyboard.press('Control+z')
+  await expect(detailed).toHaveAttribute('aria-pressed', 'true')
   await p.getByText('直播控台', { exact: true }).click()
-  await check()
+  await check(5)
+  await p.getByText('路由画布', { exact: true }).click()
+  await check(2)
+  await node(p, 'usb').locator('.node-name').click()
+  await expect(style).toHaveCount(0)
+})
+
+test('clicking the red line on either mini meter clears just that mixer', async ({ page: p }) => {
+  const levels = (music: boolean, master: boolean) =>
+    reply(p, {
+      type: 'meters',
+      cpu: 0,
+      drops: 0,
+      levels: [
+        ['music', -12, -15, music, 0, -24, -24],
+        ['master', -6, -10, master, 0, -20, -20],
+      ],
+    })
+  await levels(true, true)
+  for (const id of ['music', 'master']) {
+    const meter = node(p, id).locator('.meter')
+    await expect(meter).toHaveClass(/clipped/)
+    await expect(meter.locator('.clip-light')).toHaveCount(0)
+    const line = await meter.evaluate((el) => {
+      const style = getComputedStyle(el, '::after')
+      const rect = el.getBoundingClientRect()
+      const zoom = rect.height / el.clientHeight
+      return {
+        x: rect.left + zoom * (parseFloat(style.left) + parseFloat(style.width) / 2),
+        y: rect.top + zoom * (parseFloat(style.top) + parseFloat(style.height) / 2),
+        color: style.backgroundColor,
+      }
+    })
+    expect(line.color).toBe('rgb(239, 68, 68)')
+    await p.mouse.move(line.x, line.y)
+    await expect(p.getByRole('tooltip')).toHaveText('点击清除')
+    await p.mouse.click(line.x, line.y)
+    expect(await p.evaluate(() => window.calls.at(-1))).toEqual({ type: 'clearClip', id })
+    await levels(false, id === 'music')
+    await expect(meter).not.toHaveClass(/clipped/)
+  }
 })
 
 test('clip lights follow the host latch and reset only the selected mixer', async ({ page: p }) => {
@@ -125,8 +185,11 @@ test('clip lights follow the host latch and reset only the selected mixer', asyn
         ['master', 1, -12, true, 0, -20, -20],
       ],
     })
+  await p.getByRole('button', { name: '详细', exact: true }).click()
   const lamp = music.locator('.clip-light')
   await expect(lamp).toBeVisible()
+  await lamp.hover()
+  await expect(p.getByRole('tooltip')).toHaveText('点击清除')
   const off = await lamp.evaluate((el) => getComputedStyle(el).backgroundColor)
   await levels(0, true)
   await expect(lamp).not.toHaveCSS('background-color', off)
@@ -138,12 +201,17 @@ test('clip lights follow the host latch and reset only the selected mixer', asyn
   await levels(-12, false)
   await expect(lamp).toHaveCSS('background-color', off)
   await expect(master).toHaveClass(/clipped/)
+  await node(p, 'master').locator('.node-name').click()
+  await p.getByRole('button', { name: '详细', exact: true }).click()
+  await expect(master).toHaveClass(/clipped/)
   await master.locator('.clip-light').click()
   expect(await p.evaluate(() => window.calls.at(-1))).toEqual({ type: 'clearClip', id: 'master' })
   await p.getByText('直播控台', { exact: true }).click()
   const live = p.locator('.live-card').filter({ hasText: '音乐' }).locator('.meter')
   await levels(0, true)
   await expect(live).toHaveAccessibleName(/已削波/)
+  await live.locator('.clip-light').hover()
+  await expect(p.getByRole('tooltip')).toHaveText('点击清除')
   await live.press('Enter')
   expect(await p.evaluate(() => window.calls.at(-1))).toEqual({ type: 'clearClip', id: 'music' })
 })

@@ -667,15 +667,38 @@ export function Inspector() {
                 />
               </div>
               {n.kind === 'mixer' && (
-                <label className="setting">
-                  {tr('紧凑横向推子')}
-                  <input
-                    type="checkbox"
-                    disabled={locked(s)}
-                    checked={n.compact}
-                    onChange={() => updateNode(n.id, { compact: !n.compact })}
-                  />
-                </label>
+                <>
+                  <div className="setting">
+                    {tr('电平表')}
+                    <div className="seg" role="group" aria-label={tr('电平表')}>
+                      {[false, true].map((detailed) => {
+                        const selected = !!n.detailedMeter === detailed
+                        return (
+                          <button
+                            key={String(detailed)}
+                            className={selected ? 'active' : ''}
+                            aria-pressed={selected}
+                            disabled={locked(s)}
+                            onClick={() => {
+                              if (!selected) updateNode(n.id, { detailedMeter: detailed })
+                            }}
+                          >
+                            {detailed ? tr('详细') : tr('迷你')}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                  <label className="setting">
+                    {tr('紧凑横向推子')}
+                    <input
+                      type="checkbox"
+                      disabled={locked(s)}
+                      checked={n.compact}
+                      onChange={() => updateNode(n.id, { compact: !n.compact })}
+                    />
+                  </label>
+                </>
               )}
               <button disabled={locked(s)} className="full danger" onClick={removeSelected}>
                 <Trash2 size={14} />

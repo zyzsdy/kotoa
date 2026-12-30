@@ -145,10 +145,7 @@ export const messages: Record<string, [string, string]> = {
     ' clipped, click to reset the indicator',
     ' でクリップが発生しました。クリックで表示をリセット',
   ],
-  '已达到 0 dBFS · 点击重置削波指示灯': [
-    'Reached 0 dBFS · Click to reset the clip indicator',
-    '0 dBFS に到達 · クリックでクリップ表示をリセット',
-  ],
+  点击清除: ['Click to clear', 'クリックでクリア'],
   '峰值保持 1.2 秒 · 点击清除削波': [
     'Peak hold 1.2 s · Click to clear clipping',
     'ピーク保持 1.2 秒 · クリックでクリップを解除',
@@ -423,6 +420,9 @@ export const messages: Record<string, [string, string]> = {
   到此节点的路径延迟: ['Path latency to this node', 'このノードまでの遅延'],
   外观与布局: ['Appearance & layout', '外観と配置'],
   识别色: ['Color', '識別色'],
+  电平表: ['Level meter', 'レベルメーター'],
+  迷你: ['Mini', 'ミニ'],
+  详细: ['Detailed', '詳細'],
   紧凑横向推子: ['Compact fader', '横フェーダー'],
   移除节点: ['Remove node', 'ノードを削除'],
   ' 个插件生效': [' effects active', ' 件が有効'],

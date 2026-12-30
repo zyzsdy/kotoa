@@ -887,11 +887,15 @@ button.mute.active:hover {
   border-color: var(--danger);
 }
 .compact .controls {
-  bottom: 11px;
-  height: 59px;
+  bottom: 14px;
+  height: 52px;
   gap: 6px;
   left: 9px;
   right: 12px;
+}
+.compact .controls:has(.meter.scaled) {
+  bottom: 11px;
+  height: 59px;
 }
 .compact .mute {
   min-width: 54px;
@@ -904,9 +908,13 @@ button.mute.active:hover {
   flex-direction: column;
   flex: 1;
   background: var(--well);
+  gap: 4px;
+  padding: 5px 9px;
+  border-radius: 9px;
+}
+.bus-strip:has(.meter.scaled) {
   gap: 2px;
   padding: 3px 7px;
-  border-radius: 9px;
 }
 .bus-strip > div:first-child {
   display: flex;
@@ -1143,14 +1151,22 @@ button.mute.active:hover {
   width: 8px;
   height: 8px;
 }
-.meter.horizontal.clipped:not(:has(.clip-light))::after {
+.meter.clipped {
+  cursor: pointer;
+}
+.meter.clipped:not(:has(.clip-light))::after {
   content: '';
   position: absolute;
-  inset: 0 0 0 auto;
-  width: 6px;
+  inset: 1px 2px auto;
+  height: 4px;
   background: var(--danger);
   border-radius: 3px;
   box-shadow: 0 0 6px #ef444480;
+}
+.meter.horizontal.clipped::after {
+  inset: 0 0 0 auto;
+  width: 6px;
+  height: auto;
 }
 .empty-canvas,
 .empty-live {

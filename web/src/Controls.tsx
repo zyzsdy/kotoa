@@ -16,7 +16,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react'
-import { native, send, subscribeMeters } from './bridge'
+import { mini as floatingBar, native, send, subscribeMeters } from './bridge'
 import { channelModes, modeDescription, modeName } from './builtins'
 import {
   adjust,
@@ -224,8 +224,9 @@ export function Meter({
       ref={el}
       aria-label={nameOf(node) + (clipped ? tr(' 已削波，点击重置指示灯') : tr(' 电平，点击清除削波'))}
       data-hint={
-        (split ? tr('上方为左声道，下方为右声道') + '\n' : '') +
-        (clipped ? tr('已达到 0 dBFS · 点击重置削波指示灯') : tr('峰值保持 1.2 秒 · 点击清除削波'))
+        node.kind === 'mixer' || clipped
+          ? tr('点击清除')
+          : (split ? tr('上方为左声道，下方为右声道') + '\n' : '') + tr('峰值保持 1.2 秒 · 点击清除削波')
       }
       onClick={() => send('clearClip', { id: node.id })}
     >
@@ -244,7 +245,7 @@ export function Meter({
           ))}
         </span>
       )}
-      {node.kind === 'mixer' && (
+      {(scale || floatingBar) && (
         <span className="clip-light" aria-hidden="true">
           {!horizontal && 'CLIP'}
         </span>
