@@ -33,14 +33,28 @@ void checkDeferredUnload(const File& file) {
     CHECK(!loaded());
 }
 
-void scan(Plugins& host, const Value& catalog) {
+void scan(Plugins& host, const Value& catalog, const File& fixtureRoot) {
+    host.catalog();
+    CHECK(catalog["folders"].size() == 1 &&
+          catalog["folders"][0].toString() == fixtureRoot.getFullPathName());
     host.scan();
+    CHECK(host.scanning());
+    const bool enabled = host.vst2Enabled();
+    bool busy = false;
+    try {
+        host.setVst2Enabled(!enabled);
+    } catch (const GraphError& e) {
+        busy = Id(e.what()) == "请等待插件扫描结束";
+    }
+    CHECK(busy && host.vst2Enabled() == enabled);
     const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     while (catalog["scanning"].toString().isNotEmpty() && std::chrono::steady_clock::now() < until) {
         juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
         host.poll(nullptr, "");
     }
-    CHECK(catalog["scanning"].toString().isEmpty());
+    if (catalog["scanning"].toString().isNotEmpty())
+        std::cerr << "Timed out scanning " << json(catalog) << "\n";
+    CHECK(!host.scanning() && catalog["scanning"].toString().isEmpty() && bool(catalog["scanned"]));
 }
 
 void checkFactoryDiscovery(const File& file) {
@@ -66,7 +80,8 @@ void run(const File& root, const File& fixture, const File& shell, const File& m
     const auto bundle = folder.getChildFile("bundle.vst3");
     CHECK(bundle.createDirectory().wasOk());
     CHECK(fixture.copyFileTo(bundle.getChildFile("private.dll")));
-    auto files = Plugins::findModules({folder, folder});
+    CHECK(Plugins::findModules({folder, folder}) == std::vector<File>{bundle});
+    auto files = Plugins::findModules({folder, folder}, true);
     CHECK(files.size() == 2 && std::count(files.begin(), files.end(), dll) == 1);
     CHECK(bundle.deleteRecursively());
 
@@ -86,11 +101,12 @@ void run(const File& root, const File& fixture, const File& shell, const File& m
     data[start] = 'X';
     CHECK(folder.getChildFile("helper.dll").replaceWithData(data, bytes.getSize()));
     std::vector<File> incompatible;
-    CHECK(Plugins::findModules({folder}, {}, &incompatible) == std::vector<File>{dll});
+    CHECK(Plugins::findModules({folder}, false, {}, &incompatible).empty() && incompatible.empty());
+    CHECK(Plugins::findModules({folder}, true, {}, &incompatible) == std::vector<File>{dll});
     CHECK(incompatible == std::vector<File>{other});
     std::stop_source cancelled;
     cancelled.request_stop();
-    CHECK(Plugins::findModules({folder}, cancelled.get_token()).empty());
+    CHECK(Plugins::findModules({folder}, true, cancelled.get_token()).empty());
 
     auto paths = array();
     paths.append(folder.getFullPathName());
@@ -105,8 +121,12 @@ void run(const File& root, const File& fixture, const File& shell, const File& m
     const auto vst3 = folder.getChildFile("test.vst3");
     {
         Plugins host(root, collect);
-        scan(host, catalog);
-        CHECK(errorMessage.isVoid());
+        scan(host, catalog, folder);
+        CHECK(errorMessage.isVoid() && !bool(catalog["vst2Enabled"]));
+        CHECK(!catalog["list"].size() && !int(catalog["failures"]));
+        host.setVst2Enabled(true);
+        scan(host, catalog, folder);
+        CHECK(errorMessage.isVoid() && bool(catalog["vst2Enabled"]));
         CHECK(catalog["list"].size() == 1 && int(catalog["failures"]) == 1);
         CHECK(catalog["skipped"][0]["path"].toString() == other.getFullPathName());
         const auto& entry = catalog["list"][0];
@@ -133,7 +153,7 @@ void run(const File& root, const File& fixture, const File& shell, const File& m
     {
         Plugins host(root, collect);
         host.catalog();
-        CHECK(str(catalog["list"][0]["type"]) == slot.type);
+        CHECK(bool(catalog["vst2Enabled"]) && str(catalog["list"][0]["type"]) == slot.type);
         auto restored = host.create(slot, 44100, 2, "copy");
         CHECK(restored && slot.error.empty());
         checkGain(*restored, .25f);
@@ -148,7 +168,7 @@ void run(const File& root, const File& fixture, const File& shell, const File& m
         CHECK(catalog["list"].size() == 1);
         CHECK(modern.copyFileTo(vst3));
         checkFactoryDiscovery(vst3);
-        scan(host, catalog);
+        scan(host, catalog, folder);
         CHECK(catalog["list"].size() == 2);
         for (const auto& item : *catalog["list"].getArray()) {
             CHECK(item["name"] == "Test Gain" && item["vendor"] == "Kotoa");
@@ -158,6 +178,24 @@ void run(const File& root, const File& fixture, const File& shell, const File& m
             }
         }
         CHECK(!newer.type.empty() && newer.type != slot.type);
+        host.setVst2Enabled(false);
+        host.catalog();
+        CHECK(!bool(catalog["vst2Enabled"]) && catalog["list"].size() == 1);
+        CHECK(catalog["list"][0]["format"] == "VST3");
+        // Catalog descriptions take precedence over missing or stale scene hints.
+        auto mislabeled = newer;
+        mislabeled.vst2 = true;
+        CHECK(!host.isVst2(mislabeled) && host.isVst2(slot));
+        CHECK(!host.create(slot, 48000, 2, "copy") && slot.error.starts_with("VST2"));
+        scan(host, catalog, folder);
+        CHECK(catalog["list"].size() == 1 && !int(catalog["failures"]));
+        {
+            Plugins restarted(root, collect);
+            CHECK(!restarted.vst2Enabled() && !restarted.create(slot, 48000, 2, "copy"));
+        }
+        host.setVst2Enabled(true);
+        host.catalog();
+        CHECK(catalog["list"].size() == 2);
         auto stereo = host.create(newer, 48000, 2, "copy");
         CHECK(stereo);
         checkGain(*stereo, .75f);
@@ -175,6 +213,17 @@ void run(const File& root, const File& fixture, const File& shell, const File& m
             item["effect"].getDynamicObject()->removeProperty("layouts");
         }
     CHECK(catalogFile.replaceWithText(json(legacy)));
+    {
+        // Simulate an upgrade: an old path array and previously scanned
+        // module descriptions must never turn on the VST2 loader by default.
+        CHECK(root.getChildFile("vst-paths.json").replaceWithText(json(paths)));
+        Plugins upgraded(root, collect);
+        upgraded.catalog();
+        CHECK(!upgraded.vst2Enabled() && catalog["list"].size() == 1);
+        CHECK(catalog["list"][0]["format"] == "VST3");
+        CHECK(!upgraded.create(slot, 48000, 2, "copy") && slot.error.starts_with("VST2"));
+        upgraded.setVst2Enabled(true);
+    }
     {
         Plugins host(root, collect);
         host.catalog();
@@ -208,7 +257,7 @@ void run(const File& root, const File& fixture, const File& shell, const File& m
     const auto shellFile = folder.getChildFile("test shell.dll");
     CHECK(shell.copyFileTo(shellFile));
     errorMessage = Value{};
-    scan(host, catalog);
+    scan(host, catalog, folder);
     CHECK(errorMessage.isVoid() && catalog["list"].size() == 2);
     CHECK(catalog["list"][0]["type"] != catalog["list"][1]["type"]);
     for (int i : {1, 0}) {

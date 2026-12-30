@@ -2,6 +2,7 @@
 #pragma once
 #include "Common.h"
 #include <mutex>
+#include <set>
 
 namespace kotoa {
 struct Vst final : Effect, private juce::AudioPlayHead, private juce::AudioProcessorListener {
@@ -46,6 +47,7 @@ class Plugins {
     explicit Plugins(File root, Send send, bool safeMode = false);
     ~Plugins();
     void open(const Id& id, Plan& plan);
+    void closeEditor(const Id&);
     void closeAll();
     bool save(Plan* plan, const Id& scene);
     File stateFile(const Id& scene, const Slot& slot) const;
@@ -55,7 +57,12 @@ class Plugins {
     void catalog();
     void scan();
     void changeFolders(const File& add, int remove = -1);
-    static std::vector<File> findModules(const std::vector<File>& roots, std::stop_token stop = {},
+    bool vst2Enabled() const { return legacyEnabled; }
+    bool isVst2(const Slot&) const;
+    bool scanning() const { return worker.joinable(); }
+    void setVst2Enabled(bool);
+    static std::vector<File> findModules(const std::vector<File>& roots, bool includeVst2 = false,
+                                         std::stop_token stop = {},
                                          std::vector<File>* incompatible = nullptr);
     void poll(Plan* plan, const Id& scene);
     static Value probe(const File& module, const File& progressFile = {});
@@ -64,6 +71,9 @@ class Plugins {
   private:
     File root;
     std::vector<File> folders;
+    bool useDefaultFolders = true, legacyEnabled = false;
+    std::set<Id> legacyTypes;
+    bool writeSettings(const std::vector<File>&, bool defaults, bool vst2) const;
     bool allowed(const juce::PluginDescription&) const;
     static std::unique_ptr<juce::AudioPluginFormat> formatFor(const File&);
     Send send;
@@ -78,6 +88,6 @@ class Plugins {
     bool invalidFolders = false;
     bool invalidCatalog = false;
     std::jthread worker;
-    void load(const Value& cache);
+    void load(Value data);
 };
 } // namespace kotoa

@@ -27,6 +27,7 @@ import './canvas.css'
 import './panels.css'
 import './live.css'
 import './preferences.css'
+import './effect-picker.css'
 import { iconHint, Tooltip } from './Tooltip'
 import { GlobalSettings } from './GlobalSettings'
 import { usePreferences } from './preferences'
@@ -235,6 +236,7 @@ function App() {
   const s = useStudio()
   useEffect(() => {
     const keyboard = (e: KeyboardEvent) => {
+      if (e.isComposing) return
       const current = read()
       if (e.key === 'Escape') {
         if (current.menu || current.dialog) close()
@@ -245,6 +247,7 @@ function App() {
       }
       if (
         current.global ||
+        current.menu?.kind === 'plugins' ||
         current.dialog ||
         (e.target as Element)?.matches('input,select,textarea,[contenteditable]')
       )

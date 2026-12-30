@@ -34,13 +34,15 @@ class Racks {
         Settings preset;
         File file;
         std::string error;
-        bool stored = false, dirty = false;
+        bool stored = false, dirty = false, vst2 = false;
     };
 
   public:
     using Rack = std::map<Id, std::shared_ptr<Binding>>;
     explicit Racks(Plugins& host) : plugins(host) {}
     Rack prepare(const Id& id, const Graph& graph, const Rack& previous, bool force);
+    static Rack vst2Bindings(const Rack&);
+    bool refreshVst2(const Id&, Rack&);
     static std::shared_ptr<Effect> bind(const Rack&, Slot&);
     static bool matches(const Rack&, const Plan&);
     // Call with the audio thread outside the graph (or before startup).
@@ -50,6 +52,7 @@ class Racks {
     static void trim(const std::map<Id, Rack>& scenes, const Id& active);
 
   private:
+    std::shared_ptr<Binding> makeBinding(const Id&, Slot, int rate, int channels, std::set<Instance*>&);
     static Settings read(Instance&);
     static void apply(Binding&);
     std::shared_ptr<Instance> acquire(Slot&, const Format&, const std::set<Instance*>& used);

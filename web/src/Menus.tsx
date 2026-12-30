@@ -7,8 +7,6 @@ import {
   Check,
   Copy,
   FilePlus2,
-  FolderSearch,
-  ListFilter,
   PencilLine,
   Play,
   Plus,
@@ -22,13 +20,12 @@ import {
 } from 'lucide-react'
 import { native, send } from './bridge'
 import { channelModes, modeDescription, modeName } from './builtins'
-import { effectChoices, type FormatFilter } from './effects'
+import { EffectPicker } from './EffectPicker'
 import { EffectSettings } from './EffectSettings'
 import { channelLabels, NodeIcon, openEffect, rename, Resume, tint } from './Controls'
 import { WireOptions } from './Inspector'
 import {
   nameOf,
-  formatOf,
   incoming,
   isNative,
   isVirtual,
@@ -37,12 +34,10 @@ import {
   backendNames,
   layoutText,
   nodeOf,
-  supportsChannels,
   type Track,
 } from './model'
 import { Connections } from './Connections'
 import {
-  addEffect,
   addNode,
   bypass,
   close,
@@ -313,98 +308,6 @@ function Context({ n, id }: { n: Track; id?: string }) {
   )
 }
 
-function SearchEffects({ node, replace }: { node: string; replace?: string }) {
-  const s = useStudio()
-  const [query, setQuery] = useState('')
-  const [onlySide, setOnlySide] = useState(false)
-  const [filter, setFilter] = useState<FormatFilter>('auto')
-  const channels = nodeOf(s.scene, node).channels
-  const list = effectChoices(s.catalog, channels, filter, query, onlySide)
-  return (
-    <>
-      <div className="flex">
-        <h3>{replace ? tr('替换插件') : tr('添加效果器')}</h3>
-        <span className="spacer" />
-        <button
-          className={onlySide ? 'chip selected' : 'chip'}
-          aria-pressed={onlySide}
-          onClick={() => setOnlySide(!onlySide)}
-        >
-          <ListFilter size={13} />
-          {tr('仅侧链')}
-        </button>
-      </div>
-      {!!s.catalog.length && (
-        <div className="seg fluid" role="group" aria-label={tr('插件格式')}>
-          {(['auto', 'VST3', 'VST2'] as const).map((mode) => (
-            <button
-              key={mode}
-              className={filter === mode ? 'active' : ''}
-              aria-pressed={filter === mode}
-              onClick={() => setFilter(mode)}
-            >
-              {mode === 'auto' ? tr('优先 VST3') : mode}
-            </button>
-          ))}
-        </div>
-      )}
-      <label className="search">
-        <Search size={15} />
-        <input
-          autoFocus
-          value={query}
-          placeholder={tr('名称、厂商、分类或格式')}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-      </label>
-      <div className="catalog">
-        {list.map((e) => (
-          <button
-            key={e.type}
-            className="menu-row effect-choice"
-            disabled={locked(s) || !supportsChannels(e, channels)}
-            onClick={() => addEffect(node, e, replace)}
-          >
-            <AudioLines />
-            <span>
-              <b>{nameOf(e)}</b>
-              <small>
-                {supportsChannels(e, channels)
-                  ? [e.vendor, isNative(e) ? e.category : tr(e.category)].filter(Boolean).join(' · ')
-                  : channels === 1
-                    ? tr('仅支持立体声')
-                    : tr('仅支持单声道')}
-              </small>
-            </span>
-            {!!e.buses.length && <em>SC</em>}
-            <small>{formatOf(e)}</small>
-          </button>
-        ))}
-        {!list.length && <p>{tr('没有匹配的效果器。')}</p>}
-      </div>
-      <hr />
-      <button
-        className="full"
-        disabled={!native || !!s.scanning || s.safe || !s.folders.length}
-        onClick={() => send('scan')}
-      >
-        <FolderSearch size={14} />
-        {s.scanning ? tr('扫描中…') : tr('扫描 VST2 / VST3 效果器')}
-      </button>
-      <small>
-        {!native
-          ? tr('浏览器预览不加载原生插件')
-          : s.safe
-            ? tr('安全模式已停用第三方插件')
-            : hostText(s.scanning) ||
-              tr('扫描目录 {0} 个 · ', s.folders.length) +
-                s.catalog.length +
-                tr(' 个效果器') +
-                (s.failures ? ' · ' + s.failures + tr(' 个模块未加载') : '')}
-      </small>
-    </>
-  )
-}
 function Health() {
   const s = useStudio()
   const h = useHealth()
@@ -596,10 +499,10 @@ export function Menus() {
       const menu = read().menu
       if (!menu || el.current?.contains(e.target as Element)) return
       if (menu.kind === 'channels' && menu.trigger.contains(e.target as Element)) return
-      // Dismissing on pointerdown unmounts the number field before its
-      // normal blur. Commit that edit before opening another panel.
+      // Dismissing on pointerdown unmounts inline editors before their
+      // normal blur. Commit the edit even if focus moved to a form button.
       const focused = document.activeElement
-      if (focused instanceof HTMLInputElement && el.current?.contains(focused)) focused.blur()
+      if (focused instanceof HTMLElement && el.current?.contains(focused)) focused.blur()
       patch({ menu: undefined })
     }
     document.addEventListener('pointerdown', outside, true)
@@ -621,7 +524,7 @@ export function Menus() {
         return n && <ChannelMenu node={n} trigger={m.trigger} />
       }
       case 'plugins':
-        return <SearchEffects node={m.node} replace={m.replace} />
+        return <EffectPicker node={m.node} replace={m.replace} />
       case 'context':
         return <Context n={nodeOf(s.scene, m.node)} id={m.slot} />
       case 'settings': {

@@ -353,9 +353,6 @@
 .channels .menu-row:focus-visible {
   outline-offset: -2px;
 }
-.popover.plugins {
-  width: 345px;
-}
 .popover.settings {
   width: 354px;
   padding: 16px;
@@ -610,28 +607,6 @@
 .menu-row > small {
   font-size: 10px;
   color: var(--muted);
-}
-.catalog {
-  overflow-y: auto;
-  max-height: min(45vh, 400px);
-}
-.effect-choice {
-  height: 48px;
-}
-.effect-choice > span {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  flex: 1;
-}
-.effect-choice > span > * {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.effect-choice em {
-  font-size: 10px;
-  color: light-dark(#915100, #fcd34d);
-  font-style: normal;
 }
 .search {
   background: var(--well);

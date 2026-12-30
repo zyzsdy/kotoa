@@ -55,7 +55,12 @@ Racks::Settings Racks::read(Instance& instance) {
 
 std::shared_ptr<Racks::Instance> Racks::acquire(Slot& slot, const Format& format,
                                                 const std::set<Instance*>& used) {
+    if (plugins.isVst2(slot) && !plugins.vst2Enabled()) {
+        slot.error = "VST2 插件已停用，请在全局设置中启用";
+        return {};
+    }
     auto& group = pool[format];
+    std::erase_if(group, [](const auto& entry) { return entry.expired(); });
     for (auto& entry : group)
         if (auto instance = entry.lock();
             instance && !used.contains(instance.get()) && !instance->effect->failed())
@@ -94,38 +99,69 @@ Racks::Rack Racks::prepare(const Id& id, const Graph& graph, const Rack& previou
             if (old == previous.end()) continue;
             const auto& binding = old->second;
             if (binding->format != Format{slot.type, node.rate, node.channels, slot.buses}) continue;
+            if (binding->vst2 && !plugins.vst2Enabled() && binding->instance) continue;
+            if (!binding->instance && binding->vst2 != plugins.isVst2(slot)) continue;
             if (force && (!binding->instance || binding->instance->effect->failed())) continue;
             it->second = binding;
             if (binding->instance) used.insert(binding->instance.get());
         }
     }
     for (const auto& node : graph.nodes)
-        for (auto slot : node.slots) {
+        for (const auto& slot : node.slots) {
             auto& binding = result.at(slot.id);
-            if (binding) continue;
-            binding = std::make_shared<Binding>();
-            binding->format = {slot.type, node.rate, node.channels, slot.buses};
-            auto& instance = binding->instance;
-            instance = acquire(slot, binding->format, used);
-            binding->error = slot.error;
-            if (!instance) continue;
-            if (instance->initial) {
-                binding->file = plugins.stateFile(id, slot);
-                binding->preset = instance->initial;
-                if (binding->file.exists()) {
-                    auto preset = std::make_shared<Preset>();
-                    if (!static_cast<Vst&>(*instance->effect).readSnapshot(binding->file, preset->bytes)) {
-                        binding->error = "插件状态文件无效或无法读取";
-                        instance.reset();
-                        continue;
-                    }
-                    binding->stored = true;
-                    binding->preset = instance->share(std::move(preset));
-                }
-            }
-            used.insert(instance.get());
+            if (!binding) binding = makeBinding(id, slot, node.rate, node.channels, used);
         }
     return result;
+}
+
+std::shared_ptr<Racks::Binding> Racks::makeBinding(const Id& id, Slot slot, int rate, int channels,
+                                                   std::set<Instance*>& used) {
+    auto binding = std::make_shared<Binding>();
+    binding->format = {slot.type, rate, channels, slot.buses};
+    binding->vst2 = plugins.isVst2(slot);
+    auto& instance = binding->instance;
+    instance = acquire(slot, binding->format, used);
+    binding->error = slot.error;
+    if (!instance) return binding;
+    if (instance->initial) {
+        binding->file = plugins.stateFile(id, slot);
+        binding->preset = instance->initial;
+        if (binding->file.exists()) {
+            auto preset = std::make_shared<Preset>();
+            if (!static_cast<Vst&>(*instance->effect).readSnapshot(binding->file, preset->bytes)) {
+                binding->error = "插件状态文件无效或无法读取";
+                instance.reset();
+                return binding;
+            }
+            binding->stored = true;
+            binding->preset = instance->share(std::move(preset));
+        }
+    }
+    used.insert(instance.get());
+    return binding;
+}
+
+Racks::Rack Racks::vst2Bindings(const Rack& rack) {
+    Rack result;
+    for (const auto& [id, binding] : rack)
+        if (binding->vst2) result.emplace(id, binding);
+    return result;
+}
+
+bool Racks::refreshVst2(const Id& id, Rack& rack) {
+    std::set<Instance*> used;
+    auto changed = vst2Bindings(rack);
+    for (auto& [key, binding] : changed) {
+        const auto& format = binding->format;
+        Slot slot{key, format.type, false, format.buses};
+        slot.vst2 = true;
+        binding = makeBinding(id, std::move(slot), format.rate, format.channels, used);
+        rack.at(key) = binding;
+    }
+    // The toggle only prepares newly enabled VST2 processors. Never recall
+    // a dormant VST3 preset onto a processor rendering the current scene.
+    recall(changed);
+    return !changed.empty();
 }
 
 void Racks::trim(const std::map<Id, Rack>& scenes, const Id& active) {

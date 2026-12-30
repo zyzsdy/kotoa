@@ -1,0 +1,221 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+.popover.plugins {
+  width: min(384px, calc(100vw - 16px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.effect-heading,
+.effect-footer,
+.effect-note-editor,
+.effect-line {
+  display: flex;
+  align-items: center;
+}
+.effect-heading {
+  gap: 4px;
+}
+.effect-heading h3 {
+  margin: 0 auto 0 2px;
+}
+.effect-heading button.icon {
+  width: 29px;
+  height: 28px;
+}
+.effect-heading button[aria-pressed='true'],
+.effect-group button[aria-expanded='true'],
+.effect-group-options button[aria-checked='true'] {
+  background: color-mix(in srgb, var(--cyan) 12%, transparent);
+  color: var(--cyan);
+}
+.effect-heading .filter-star[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--side) 12%, transparent);
+  color: var(--side);
+}
+.effect-group {
+  position: relative;
+  margin-left: 3px;
+  padding-left: 6px;
+  border-left: 1px solid var(--line);
+}
+.effect-group button.icon {
+  width: 39px;
+  gap: 2px;
+}
+.effect-group-options {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 0;
+  padding: 5px;
+  border-radius: 10px;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  box-shadow: 0 6px 22px #05081530;
+  z-index: 2;
+  width: max-content;
+  min-width: 170px;
+}
+.effect-group-options button {
+  padding: 0 10px;
+  gap: 9px;
+}
+.effect-group-options .menu-row[aria-checked='true'] svg {
+  color: inherit;
+}
+.effect-group-options .menu-row[aria-checked='false'] > svg:last-child {
+  visibility: hidden;
+}
+.plugins .search input {
+  min-width: 0;
+}
+.plugins .search .icon {
+  margin-right: 5px;
+}
+.plugins .catalog {
+  overflow: auto;
+  overscroll-behavior: contain;
+  height: min(44vh, 388px);
+  min-height: 0;
+  scrollbar-gutter: stable;
+  padding-right: 3px;
+  margin-right: -6px;
+}
+.plugins .catalog[data-stock-only='true'] {
+  height: min(44vh, 250px);
+}
+.effect-folder {
+  gap: 6px;
+  padding: 0 9px 0 5px;
+  font-weight: 650;
+}
+.effect-folder span {
+  flex: 1;
+}
+.effect-folder svg:first-child {
+  width: 13px;
+  transition: transform 120ms;
+}
+.effect-folder[aria-expanded='true'] svg:first-child {
+  transform: rotate(90deg);
+}
+.effect-folder svg:nth-child(2) {
+  color: var(--cyan);
+}
+.effect-folder small {
+  font: 11px var(--mono);
+}
+.effect-children {
+  margin-left: 11px;
+  padding-left: 5px;
+  border-left: 1px solid var(--line);
+}
+.effect-line {
+  /* Keep the next target under the pointer when a note loses focus. */
+  height: 49px;
+  padding: 0 3px;
+  border-radius: 8px;
+}
+.effect-line:hover,
+.effect-line:focus-within {
+  background-color: light-dark(#e9f0f8, #202938);
+}
+.plugins button.effect-choice {
+  flex: 1;
+  min-width: 0;
+  padding: 7px;
+  height: 100%;
+  gap: 7px;
+}
+.effect-choice > span {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  line-height: 1.36;
+  gap: 3px;
+}
+.effect-choice > span > *,
+.effect-note-editor b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.effect-choice em {
+  font: 600 10px var(--mono);
+  color: var(--side);
+}
+.effect-choice .effect-note {
+  color: var(--cyan);
+}
+.effect-line .effect-star[aria-pressed='true'] {
+  color: var(--side);
+}
+.effect-line button.icon {
+  color: var(--muted);
+}
+.effect-line .effect-star:not([aria-pressed='true']),
+.effect-line .effect-edit:not([data-hint-detail]) {
+  opacity: 0.65;
+}
+.effect-line:hover button.icon,
+.effect-line:focus-within button.icon {
+  opacity: 1;
+}
+.effect-line .effect-edit[data-hint-detail],
+.effect-line .effect-edit[aria-expanded='true'] {
+  color: var(--cyan);
+}
+.effect-note-editor {
+  flex: 1;
+  min-width: 0;
+  gap: 6px;
+  padding-left: 7px;
+}
+.effect-note-editor label {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  white-space: nowrap;
+}
+.effect-note-editor input {
+  height: 24px;
+  padding: 0 6px;
+  font-size: 12px;
+  border-radius: 6px;
+  border-color: var(--cyan);
+  outline-offset: -1px;
+}
+.effect-note-editor button[type='submit'] {
+  color: var(--cyan);
+}
+.plugins .catalog button:focus-visible,
+.effect-group-options .menu-row:focus-visible {
+  outline-offset: -2px;
+}
+.no-effects {
+  text-align: center;
+  margin: 22px 12px;
+}
+.effect-footer {
+  border-top: 1px solid var(--line);
+  margin-top: 8px;
+  padding-top: 8px;
+  gap: 9px;
+}
+.effect-footer small {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.effect-scan-link {
+  height: 27px;
+  margin-left: auto;
+  padding: 0 8px;
+  font-size: 11.5px;
+  color: var(--cyan);
+}
+@media (prefers-reduced-motion: reduce) {
+  .effect-folder svg:first-child {
+    transition: none;
+  }
+}

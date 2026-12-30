@@ -17,6 +17,8 @@ export type HostMessage =
   | { type: 'pluginProgress'; scanning: string }
   | {
       type: 'catalog'
+      vst2Enabled?: boolean
+      scanned?: boolean
       list: Effect[]
       scanning: string
       failures: number

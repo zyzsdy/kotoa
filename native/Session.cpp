@@ -83,6 +83,7 @@ Graph parseScene(const Value& scene) {
         for (const auto& fx : items(node["slots"], 64)) {
             if (!fx["bypass"].isBool()) throw GraphError("插件或辅助总线无效", {n.id});
             Slot slot{str(fx["id"]), str(fx["type"]), bool(fx["bypass"])};
+            slot.vst2 = slot.type.starts_with("vst:") && fx["format"] == "VST2";
             if (fx.hasProperty("params")) readParams(fx["params"], slot, n.id);
             for (const auto& b : items(fx["buses"], 16))
                 slot.buses.push_back({int(b["index"]), int(b["channels"])});
@@ -173,6 +174,51 @@ Racks::Rack Session::prepare(const Id& id, const Graph& graph, bool force) {
     return racks.prepare(id, graph, previous == scenes.end() ? empty : previous->second, force);
 }
 
+std::shared_ptr<Plan> Session::buildPlan(const Graph& graph, const Racks::Rack& rack) {
+    return std::make_shared<Plan>(
+        graph, [&](const Id& key, Kind kind) { return devices.bind(key, kind); },
+        [&](Slot& slot, int, int) { return Racks::bind(rack, slot); });
+}
+
+void Session::setVst2Enabled(bool enabled) {
+    const bool previous = plugins.vst2Enabled();
+    if (enabled == previous) return plugins.catalog();
+    if (plugins.scanning()) throw GraphError("请等待插件扫描结束");
+    if (!enabled && plan) {
+        const auto active = Racks::vst2Bindings(scenes.at(sceneId));
+        if (!active.empty()) {
+            for (const auto& [key, _] : active) plugins.closeEditor(key);
+            Engine::Edit edit(engine);
+            Racks::capture(active);
+        }
+        for (const auto& [_, rack] : scenes)
+            if (!Racks::save(Racks::vst2Bindings(rack)))
+                throw GraphError("部分插件状态无法保存，请检查用户目录");
+    }
+    plugins.setVst2Enabled(enabled);
+    bool updated = false;
+    try {
+        auto next = scenes;
+        for (auto& [id, rack] : next)
+            if (id != sceneId) racks.refreshVst2(id, rack);
+        // Prepare the live scene last so shared VST2 instances have its
+        // settings. Existing VST3, stock effects and ports stay in service.
+        if (plan && racks.refreshVst2(sceneId, next.at(sceneId))) {
+            auto replacement = buildPlan(parseScene(last), next.at(sceneId));
+            Engine::Edit edit(engine);
+            edit.replace(replacement);
+            plan = std::move(replacement);
+            updated = true;
+        }
+        scenes.swap(next);
+    } catch (...) {
+        plugins.setVst2Enabled(previous);
+        throw;
+    }
+    plugins.catalog();
+    if (updated) snapshot(0);
+}
+
 void Session::sync(const Value& scene, bool force, int tx, const Id& copyFrom) {
     const auto graph = parseScene(scene);
     auto mode = Backend::native; // 0.1 scenes referenced the unsigned driver directly.
@@ -198,12 +244,7 @@ void Session::sync(const Value& scene, bool force, int tx, const Id& copyFrom) {
         if (!starting && !switching && (force || !sameGraph) && !plugins.save(plan.get(), id))
             error(post, Text::fromUTF8("部分插件状态无法保存，请检查用户目录"));
         auto rack = prepare(id, graph, force);
-        auto build = [&] {
-            return std::make_shared<Plan>(
-                graph, [&](const Id& key, Kind kind) { return devices.bind(key, kind); },
-                [&](Slot& slot, int, int) { return Racks::bind(rack, slot); });
-        };
-        auto next = !force && sameGraph && Racks::matches(rack, *plan) ? plan : build();
+        auto next = !force && sameGraph && Racks::matches(rack, *plan) ? plan : buildPlan(graph, rack);
         plugins.closeAll();
         {
             Engine::Edit edit(engine);
@@ -212,7 +253,7 @@ void Session::sync(const Value& scene, bool force, int tx, const Id& copyFrom) {
                 Racks::recall(rack);
                 // Some presets change latency. Recompute compensation using
                 // the already running effects, never re-prepare the plug-ins.
-                if (!Racks::matches(rack, *next)) next = build();
+                if (!Racks::matches(rack, *next)) next = buildPlan(graph, rack);
                 next->setControls(graph, true);
             } catch (...) {
                 if (plan) {
@@ -343,6 +384,9 @@ void Session::command(const Value& msg) {
             plugins.changeFolders({});
         } else if (action == "removeFolder" && msg["index"].isInt() && int(msg["index"]) >= 0) {
             plugins.changeFolders({}, int(msg["index"]));
+        } else if (action == "setVst2Enabled") {
+            if (!msg["value"].isBool()) throw GraphError("无效的 VST2 插件设置");
+            setVst2Enabled(bool(msg["value"]));
         } else if (action == "scan") {
             plugins.scan();
         } else if (action == "rebuild" && plan) {

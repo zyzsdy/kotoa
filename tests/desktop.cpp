@@ -390,8 +390,21 @@ void runSettings() {
     };
     int defaults = 0;
     {
+        const auto damaged = parent.getChildFile("invalid preferences");
+        CHECK(damaged.createDirectory().wasOk());
+        CHECK(damaged.getChildFile("vst-paths.json").replaceWithText(R"({"vst2Enabled":"true"})"));
+        Plugins plugins(damaged, collect);
+        plugins.catalog();
+        CHECK(!error.isVoid() && !plugins.vst2Enabled() && !catalog["folders"].size());
+        error = Value{};
+    }
+    {
         Plugins plugins(root, collect);
         plugins.catalog();
+        CHECK(!bool(catalog["scanned"]) && !bool(catalog["vst2Enabled"]) && catalog["folders"].size() == 2);
+        plugins.setVst2Enabled(true);
+        plugins.catalog();
+        CHECK(bool(catalog["vst2Enabled"]));
         defaults = catalog["folders"].size();
         CHECK(defaults >= 5);
         CHECK(catalog["folders"][0].toString().endsWithIgnoreCase("\\VST3"));
@@ -429,6 +442,7 @@ void runSettings() {
     CHECK(!folder.getChildFile("States/unknown.txt").exists());
     CHECK(!folder.getChildFile("session.running").exists());
     CHECK(folder.getChildFile("vst-paths.json").existsAsFile());
+    CHECK(Plugins(folder, collect).vst2Enabled());
     CHECK(folder.getChildFile("import.json").replaceWithText("corrupt"));
     Profile recovered(root);
     CHECK(recovered.current == root && recovered.fallback);

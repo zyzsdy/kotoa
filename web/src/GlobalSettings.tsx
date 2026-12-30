@@ -110,12 +110,33 @@ function Plugins() {
   const vst2 = s.catalog.filter((e) => e.format === 'VST2').length
   return (
     <>
-      <h3>{tr('VST2 / VST3 扫描目录')}</h3>
-      <p>
-        {tr(
-          '递归查找 64 位效果器（.dll 和 .vst3）。请只添加可信目录，修改后重新扫描。同厂商同名插件优先使用 VST3。',
-        )}
-      </p>
+      <div className="preference legacy-vst">
+        <div>
+          <strong id="vst2-title">{tr('启用 VST2 插件')}</strong>
+          <p id="vst2-help">{tr('关闭后只扫描和加载 VST3。场景中的 VST2 将旁通，设置和连线会保留。')}</p>
+        </div>
+        <button
+          className="vst2-switch"
+          role="switch"
+          aria-labelledby="vst2-title"
+          aria-describedby="vst2-help"
+          aria-checked={s.vst2Enabled}
+          disabled={disabled}
+          onClick={() => send('setVst2Enabled', { value: !s.vst2Enabled })}
+        >
+          <span />
+        </button>
+      </div>
+      <div className="folder-intro">
+        <h3>{s.vst2Enabled ? tr('VST2 / VST3 扫描目录') : tr('VST3 扫描目录')}</h3>
+        <p>
+          {s.vst2Enabled
+            ? tr(
+                '递归查找 64 位效果器（.dll 和 .vst3）。请只添加可信目录，修改后重新扫描。同厂商同名插件优先使用 VST3。',
+              )
+            : tr('在以下目录及子目录中查找 64 位 .vst3 效果器。请只添加可信目录，修改后重新扫描。')}
+        </p>
+      </div>
       <div className="path-list">
         {s.folders.map((path, index) => (
           <div className="path-row" key={path}>
@@ -150,7 +171,11 @@ function Plugins() {
             ? tr('安全模式已停用第三方插件扫描')
             : s.scanning
               ? hostText(s.scanning)
-              : tr('VST3 {0} 个 · VST2 {1} 个 · 跳过 {2} 个', s.catalog.length - vst2, vst2, s.failures)}
+              : !s.scanned && !s.catalog.length
+                ? tr('确认目录后，开始首次扫描。')
+                : s.vst2Enabled
+                  ? tr('VST3 {0} 个 · VST2 {1} 个 · 跳过 {2} 个', s.catalog.length - vst2, vst2, s.failures)
+                  : tr('VST3 {0} 个 · 跳过 {1} 个', s.catalog.length, s.failures)}
         </small>
         <button
           disabled={disabled || s.safe || !s.folders.length}
@@ -158,7 +183,7 @@ function Plugins() {
           onClick={() => send('scan')}
         >
           <RefreshCw size={14} />
-          {s.scanning ? tr('扫描中…') : tr('重新扫描')}
+          {s.scanning ? tr('扫描中…') : s.scanned ? tr('重新扫描') : tr('开始扫描')}
         </button>
       </div>
       {!s.scanning && !!s.skipped.length && (

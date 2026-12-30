@@ -406,7 +406,7 @@ bool Plan::structurallyEqual(const Graph& other) const {
         for (size_t j = 0; j < a.slots.size(); ++j) {
             const auto& x = a.slots[j];
             const auto& y = b.slots[j];
-            if (x.id != y.id || x.type != y.type || x.buses != y.buses) return false;
+            if (x.id != y.id || x.type != y.type || x.vst2 != y.vst2 || x.buses != y.buses) return false;
         }
     }
     for (size_t i = 0; i < graph.wires.size(); ++i) {

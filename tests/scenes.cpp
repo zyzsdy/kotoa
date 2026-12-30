@@ -50,6 +50,9 @@ Value makeScene(const File& root, const Value& catalog, const char* id, int mode
     put(rack.getReference(0), "params", object({{"mode", mode}}));
     for (int i = 0; i < 2; ++i) put(rack.getReference(i + 1), "type", catalog[i]["effect"]["type"]);
 
+    put(rack.getReference(1), "format", "VST2");
+    put(rack.getReference(2), "format", "VST3");
+
     // The same slot IDs and formats, but different opaque snapshots on disk.
     Plugins host(root, [](const Value&) {});
     Plan plan(
@@ -298,7 +301,8 @@ void run(const File& root, const File& vst2, const File& vst3) {
     catalog.append(old.description);
     catalog.append(modern.description);
     paths.append(vst2.getParentDirectory().getFullPathName());
-    CHECK(root.getChildFile("vst-paths.json").replaceWithText(json(paths)));
+    CHECK(root.getChildFile("vst-paths.json")
+              .replaceWithText(json(object({{"vst2Enabled", true}, {"folders", paths}}))));
     CHECK(root.getChildFile("catalog.json").replaceWithText(json(catalog)));
     auto a = makeScene(root, catalog, "A", 1, .25f, .5f);
     auto b = makeScene(root, catalog, "B", 2, .875f, .375f);
@@ -382,6 +386,81 @@ void run(const File& root, const File& vst2, const File& vst3) {
         CHECK(audio.opens == 4 && input == audio.in && output == audio.out);
         CHECK(old.counts() == after2 && modern.counts() == after3);
         CHECK(old.snapshots() == reads2 && modern.snapshots() == reads3);
+        CHECK(!errors && session.shutdown());
+    }
+    {
+        // Disable an active legacy processor without reconnecting hardware
+        // or touching the VST3 instance. The preference applies to warm
+        // scenes, persists after shutdown, and leaves both presets intact.
+        Audio audio;
+        Value faults, reported;
+        Session session(
+            root,
+            [&](const Value& msg) {
+                if (msg["type"] == "catalog") reported = msg;
+                if (msg["type"] == "ack") faults = msg["faults"];
+                if (msg["type"] == "error" || msg["type"] == "reject") post(msg);
+            },
+            false, true, audio.access());
+        session.command(object({{"type", "ready"}}));
+        prepare(session, b);
+        session.command(object({{"type", "sync"}, {"scene", a}}));
+        audio.expect(leftA);
+        const auto active2 = old.counts(), active3 = modern.counts();
+        session.command(object({{"type", "setVst2Enabled"}, {"value", false}}));
+        CHECK(!bool(reported["vst2Enabled"]) && reported["list"].size() == 1);
+        CHECK(faults["v2"].toString().startsWith("VST2") && !faults.hasProperty("v3"));
+        audio.expect(.25f);
+        session.command(object({{"type", "sync"}, {"scene", b}}));
+        audio.expect(-.25f * .38f);
+        CHECK(old.counts() == active2);
+        for (int cycle = 1; cycle <= 3; ++cycle) {
+            // Re-enabling with B active must leave B's preset in the one
+            // shared processor even though A is prepared in this same pass.
+            session.command(object({{"type", "setVst2Enabled"}, {"value", true}}));
+            CHECK(bool(reported["vst2Enabled"]) && reported["list"].size() == 2);
+            CHECK(!faults.hasProperty("v2") && !faults.hasProperty("v3"));
+            audio.expect(rightB);
+            const auto restored = old.counts();
+            CHECK(restored[0] == active2[0] + cycle);
+            session.command(object({{"type", "sync"}, {"scene", a}}));
+            audio.expect(leftA);
+            session.command(object({{"type", "sync"}, {"scene", b}}));
+            audio.expect(rightB);
+            CHECK(old.counts() == restored && modern.counts() == active3);
+            session.command(object({{"type", "setVst2Enabled"}, {"value", false}}));
+            audio.expect(-.25f * .38f);
+            CHECK(old.counts() == restored);
+        }
+        session.command(object({{"type", "sync"}, {"scene", a}}));
+        audio.expect(.25f);
+        CHECK(audio.opens == 2 && modern.counts() == active3);
+        CHECK(!errors && session.shutdown());
+    }
+    {
+        Audio audio;
+        const auto disabled = old.counts();
+        Session session(
+            root,
+            [&](const Value& msg) {
+                if (msg["type"] == "error" || msg["type"] == "reject") post(msg);
+            },
+            false, true, audio.access());
+        session.command(object({{"type", "ready"}}));
+        prepare(session, b);
+        session.command(object({{"type", "sync"}, {"scene", a}}));
+        audio.expect(.25f);
+        CHECK(old.counts() == disabled);
+        const auto active3 = modern.counts();
+        session.command(object({{"type", "setVst2Enabled"}, {"value", true}}));
+        audio.expect(leftA);
+        CHECK(old.counts()[0] == disabled[0] + 1);
+        const auto restored2 = old.counts();
+        session.command(object({{"type", "sync"}, {"scene", b}}));
+        audio.expect(rightB);
+        session.command(object({{"type", "sync"}, {"scene", a}}));
+        audio.expect(leftA);
+        CHECK(audio.opens == 2 && old.counts() == restored2 && modern.counts() == active3);
         CHECK(!errors && session.shutdown());
     }
     {

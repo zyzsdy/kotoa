@@ -77,7 +77,8 @@ Dll inspectDll(const File& file) {
     return pe64 && header.Machine == IMAGE_FILE_MACHINE_AMD64 ? Dll::vst2 : Dll::incompatible;
 }
 
-void discover(const File& folder, std::vector<File>& list, std::stop_token stop, int depth = 0) {
+void discover(const File& folder, std::vector<File>& list, bool includeVst2, std::stop_token stop,
+              int depth = 0) {
     if (depth > 12 || stop.stop_requested()) return;
     for (const auto& file :
          juce::RangedDirectoryIterator(folder, false, "*", File::findFilesAndDirectories)) {
@@ -87,17 +88,17 @@ void discover(const File& folder, std::vector<File>& list, std::stop_token stop,
         if (child.hasFileExtension("vst3"))
             list.push_back(child);
         else if (file.isDirectory())
-            discover(child, list, stop, depth + 1);
-        else if (child.hasFileExtension("dll"))
+            discover(child, list, includeVst2, stop, depth + 1);
+        else if (includeVst2 && child.hasFileExtension("dll"))
             list.push_back(child);
     }
 }
 } // namespace
 
-std::vector<File> Plugins::findModules(const std::vector<File>& roots, std::stop_token stop,
+std::vector<File> Plugins::findModules(const std::vector<File>& roots, bool includeVst2, std::stop_token stop,
                                        std::vector<File>* incompatible) {
     std::vector<File> modules;
-    for (const auto& dir : roots) discover(dir, modules, stop);
+    for (const auto& dir : roots) discover(dir, modules, includeVst2, stop);
     std::sort(modules.begin(), modules.end());
     modules.erase(std::unique(modules.begin(), modules.end()), modules.end());
     std::erase_if(modules, [&](const File& file) {

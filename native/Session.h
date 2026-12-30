@@ -25,6 +25,8 @@ class Session {
   private:
     Value connectionState(bool panic) const;
     bool saveState(const Value& connections);
+    std::shared_ptr<Plan> buildPlan(const Graph&, const Racks::Rack&);
+    void setVst2Enabled(bool enabled);
     Racks::Rack prepare(const Id& id, const Graph& graph, bool force);
     void sync(const Value& scene, bool force, int tx, const Id& copyFrom = {});
     void snapshot(int tx);

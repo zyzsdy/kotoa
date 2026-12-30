@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, test } from 'vitest'
-import { effectChoices } from '../src/effects'
+import { annotate, effectChoices, groupEffects, readLibrary } from '../src/effects'
 import { formatOf, isNative, nodeOf, slotFor, template, type Effect } from '../src/model'
 import { readScenes } from '../src/sceneStore'
 
@@ -91,4 +91,61 @@ test('search a shell by product family and keep separate mono, stereo and Plus e
   expect(effectChoices(waves, 2, 'auto', 'Waves WLM Meters', false)).toEqual([waves[1], waves[3]])
   expect(effectChoices(waves, 2, 'auto', 'WLM Stereo', false)).toEqual([waves[3], waves[5]])
   expect(effectChoices(waves, 2, 'VST2', 'wlm meter stereo', false)).toEqual([waves[2]])
+})
+
+test('stars and notes belong to an exact plugin even when a VST3 equivalent exists', () => {
+  const original = readLibrary(null)
+  const starred = annotate(original, legacy.type, { starred: true })
+  const next = annotate(starred, legacy.type, { note: '   Vocal  直播  ' })
+  const saved = readLibrary(JSON.stringify(next))
+  expect(original).toEqual({ group: 'list', marks: {} })
+  expect(saved.marks[legacy.type]).toEqual({ starred: true, note: 'Vocal  直播' })
+  const list = [modern, legacy]
+  expect(effectChoices(list, 2, 'auto', '', false, saved.marks, true)).toEqual([legacy])
+  expect(effectChoices(list, 2, 'auto', 'vOcal  直播 BBE', false, saved.marks)).toEqual([legacy])
+  expect(effectChoices(list, 2, 'VST3', '直播', false, saved.marks)).toEqual([])
+  expect(effectChoices(list, 2, 'auto', '直播', true, saved.marks, true)).toEqual([])
+  expect(effectChoices(list, 2, 'auto', 'Fx/EQ', false, saved.marks)).toEqual([modern])
+  const cleared = annotate(saved, legacy.type, { starred: false })
+  expect(cleared.marks[legacy.type].note).toBe('Vocal  直播')
+  expect(annotate(cleared, legacy.type, { note: ' ' })).toEqual(original)
+  for (const broken of [
+    '{}',
+    '{',
+    '{"group":"list","marks":[]}',
+    '{"group":"vendor","marks":{"vst:a":{"starred":1}}}',
+  ])
+    expect(() => readLibrary(broken)).toThrow()
+})
+
+test('nested effect folders retain direct children and separate other vendor or category branches', () => {
+  const direct = { ...modern, type: 'vst:direct', category: 'Fx' }
+  const reverb = { ...modern, type: 'vst:reverb', category: 'Fx/Reverb', vendor: ' bbe  Sound ' }
+  const hall = { ...modern, type: 'vst:hall', category: ' fx | Reverb |Hall|', vendor: 'FabFilter' }
+  const room = { ...modern, type: 'vst:room', category: 'Fx\\Reverb\\Room' }
+  const unknown = { ...modern, type: 'vst:unclassified', category: '| / ', vendor: '  ' }
+  const list = [direct, reverb, hall, room, unknown]
+  expect(groupEffects(list, 'list')).toMatchObject({ effects: list, folders: [] })
+  expect(
+    groupEffects(list, 'vendor')
+      .folders.map((f) => f.count)
+      .sort(),
+  ).toEqual([1, 1, 3])
+  const { folders } = groupEffects(list, 'category')
+  expect(folders).toHaveLength(2)
+  expect(folders.find((f) => f.count === 1)?.effects).toEqual([unknown])
+  const fx = folders.find((f) => f.name === 'Fx')!
+  expect(fx.count).toBe(4)
+  expect(fx.effects).toEqual([direct])
+  expect(fx.folders).toMatchObject([
+    {
+      name: 'Reverb',
+      count: 3,
+      effects: [reverb],
+      folders: [
+        { name: 'Hall', effects: [hall] },
+        { name: 'Room', effects: [room] },
+      ],
+    },
+  ])
 })

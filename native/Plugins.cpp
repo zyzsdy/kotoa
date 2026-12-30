@@ -108,13 +108,15 @@ class Vst2Scanner final : public juce::VSTPluginFormat {
         callback(std::move(plugin), why);
     }
 };
-std::vector<File> defaultFolders() {
+std::vector<File> defaultFolders(bool includeVst2) {
     const auto programs = File::getSpecialLocation(File::globalApplicationsDirectory);
     const auto common = File::getSpecialLocation(File::windowsProgramFilesCommon);
     const auto local = File::getSpecialLocation(File::windowsLocalAppData).getChildFile("Programs/Common");
-    std::vector<File> paths{common.getChildFile("VST3"), local.getChildFile("VST3"),
-                            programs.getChildFile("Steinberg/VSTPlugins"),
-                            programs.getChildFile("VSTPlugins"), common.getChildFile("VST2")};
+    std::vector<File> paths{common.getChildFile("VST3"), local.getChildFile("VST3")};
+    if (!includeVst2) return paths;
+    paths.push_back(programs.getChildFile("Steinberg/VSTPlugins"));
+    paths.push_back(programs.getChildFile("VSTPlugins"));
+    paths.push_back(common.getChildFile("VST2"));
     for (const auto& path : {common.getChildFile("Steinberg/VST2"), common.getChildFile("VSTPlugins"),
                              programs.getChildFile("VST2"), local.getChildFile("VST2")})
         if (path.isDirectory()) paths.push_back(path);
@@ -381,18 +383,29 @@ class Editor final : public juce::DocumentWindow {
 
 Plugins::Plugins(File folder, Send post, bool safeMode)
     : root(std::move(folder)), send(std::move(post)), safe(safeMode) {
-    const auto paths = juce::JSON::parse(root.getChildFile("vst-paths.json"));
-    if (const auto* list = paths.getArray()) {
-        for (const auto& path : *list) {
-            if (path.isString() && File::isAbsolutePath(path.toString()))
-                folders.emplace_back(path.toString());
-            else
+    const auto settings = root.getChildFile("vst-paths.json");
+    if (settings.exists()) {
+        const auto data = juce::JSON::parse(settings);
+        // Legacy profiles contain only a list of roots. A cached VST2 or
+        // an old path is not an opt-in to loading legacy code.
+        const bool structured = data.getDynamicObject() != nullptr;
+        useDefaultFolders = structured && !data.hasProperty("folders");
+        if (!data.isArray() && !(structured && data["vst2Enabled"].isBool())) invalidFolders = true;
+        if (!useDefaultFolders) {
+            const auto& paths = data.isArray() ? data : data["folders"];
+            if (const auto* list = paths.getArray()) {
+                for (const auto& path : *list) {
+                    if (path.isString() && File::isAbsolutePath(path.toString()))
+                        folders.emplace_back(path.toString());
+                    else
+                        invalidFolders = true;
+                }
+            } else
                 invalidFolders = true;
         }
-    } else if (root.getChildFile("vst-paths.json").exists())
-        invalidFolders = true;
-    else
-        folders = defaultFolders();
+        legacyEnabled = !invalidFolders && structured && bool(data["vst2Enabled"]);
+    }
+    if (useDefaultFolders && !invalidFolders) folders = defaultFolders(legacyEnabled);
     if (!safe) load(juce::JSON::parse(root.getChildFile("catalog.json")));
 }
 Plugins::~Plugins() {
@@ -466,12 +479,38 @@ bool Plugins::allowed(const juce::PluginDescription& desc) const {
     const File file(desc.fileOrIdentifier);
     const bool matches =
         (file.hasFileExtension("vst3") && desc.pluginFormatName == juce::VST3PluginFormat::getFormatName()) ||
-        (file.hasFileExtension("dll") && desc.pluginFormatName == juce::VSTPluginFormat::getFormatName());
+        (legacyEnabled && file.hasFileExtension("dll") &&
+         desc.pluginFormatName == juce::VSTPluginFormat::getFormatName());
     return matches &&
            std::any_of(folders.begin(), folders.end(), [&](const File& dir) { return file.isAChildOf(dir); });
 }
+
+// A saved slot can predate the format field, or outlive the catalog. When
+// available, always prefer the type validated against the module description.
+bool Plugins::isVst2(const Slot& slot) const {
+    return legacyTypes.contains(slot.type) ||
+           (slot.vst2 && slot.type.starts_with("vst:") && !descriptions.contains(slot.type));
+}
+
+bool Plugins::writeSettings(const std::vector<File>& paths, bool defaults, bool vst2) const {
+    auto settings = object({{"vst2Enabled", vst2}});
+    if (!defaults) put(settings, "folders", folderNames(paths));
+    return root.getChildFile("vst-paths.json").replaceWithText(json(settings));
+}
+
+void Plugins::setVst2Enabled(bool enabled) {
+    if (enabled == legacyEnabled) return;
+    if (scanning()) throw GraphError("请等待插件扫描结束");
+    auto next = useDefaultFolders ? defaultFolders(enabled) : folders;
+    if (!writeSettings(next, useDefaultFolders, enabled)) throw GraphError("无法保存 VST2 插件设置");
+    folders = std::move(next);
+    legacyEnabled = enabled;
+    skipped = array();
+    if (!safe) load(cache);
+}
+
 void Plugins::changeFolders(const File& add, int remove) {
-    if (worker.joinable()) return error(send, Text::fromUTF8("请等待插件扫描结束"));
+    if (scanning()) return error(send, Text::fromUTF8("请等待插件扫描结束"));
     auto next = folders;
     if (add != File{}) {
         if (!add.isDirectory() || add.hasFileExtension("vst3"))
@@ -483,19 +522,22 @@ void Plugins::changeFolders(const File& add, int remove) {
         if (size_t(remove) >= next.size()) return;
         next.erase(next.begin() + remove);
     } else
-        next = defaultFolders();
-    if (!root.getChildFile("vst-paths.json").replaceWithText(json(folderNames(next))))
-        return error(send, Text::fromUTF8("无法保存扫描目录"));
+        next = defaultFolders(legacyEnabled);
+    const bool defaults = add == File{} && remove < 0;
+    if (!writeSettings(next, defaults, legacyEnabled)) return error(send, Text::fromUTF8("无法保存扫描目录"));
+    useDefaultFolders = defaults;
     invalidFolders = false;
     folders = std::move(next);
     skipped = array();
     if (!safe) load(juce::JSON::parse(root.getChildFile("catalog.json")));
     catalog();
 }
-void Plugins::load(const Value& data) {
+void Plugins::load(Value data) {
     entries.clear();
     descriptions.clear();
-    cache = data;
+    // A running rack may still refer to a module removed in a later scan.
+    // Keep its known format for the rest of the session.
+    cache = std::move(data);
     invalidCatalog = !cache.isArray() && root.getChildFile("catalog.json").exists();
     if (const auto* list = cache.getArray())
         for (const auto& item : *list) {
@@ -507,8 +549,9 @@ void Plugins::load(const Value& data) {
                 invalidCatalog = true;
                 continue;
             }
-            if (!allowed(desc)) continue;
             const auto key = str(effect["type"]);
+            if (desc.pluginFormatName == juce::VSTPluginFormat::getFormatName()) legacyTypes.insert(key);
+            if (!allowed(desc)) continue;
             if (!descriptions.emplace(key, desc).second) continue;
             put(effect, "format", formatLabel(desc));
             entries.add(effect);
@@ -525,6 +568,8 @@ void Plugins::catalog() {
     }
     send(object({{"type", "catalog"},
                  {"list", Value(entries)},
+                 {"vst2Enabled", legacyEnabled},
+                 {"scanned", cache.isArray()},
                  {"folders", folderNames(folders)},
                  {"scanning", progress},
                  {"failures", skipped.size()},
@@ -537,12 +582,12 @@ void Plugins::scan() {
         error(send, Text::fromUTF8("安全模式已停用第三方插件扫描"));
         return;
     }
-    if (worker.joinable() || folders.empty()) return;
+    if (scanning() || folders.empty()) return;
     progress = Text::fromUTF8("查找插件…");
     catalog();
-    worker = std::jthread([this](std::stop_token stop) {
+    worker = std::jthread([this, includeVst2 = legacyEnabled](std::stop_token stop) {
         std::vector<File> incompatible;
-        const auto modules = findModules(folders, stop, &incompatible);
+        const auto modules = findModules(folders, includeVst2, stop, &incompatible);
         auto issues = array();
         const auto skip = [&](const File& file, const char* reason) {
             issues.append(object({{"path", file.getFullPathName()}, {"reason", Text::fromUTF8(reason)}}));
@@ -607,6 +652,10 @@ std::unique_ptr<Effect> Plugins::create(Slot& slot, int rate, int channels, cons
         slot.error = "安全模式 · 未加载第三方插件";
         return {};
     }
+    if (!legacyEnabled && isVst2(slot)) {
+        slot.error = "VST2 插件已停用，请在全局设置中启用";
+        return {};
+    }
     auto it = descriptions.find(slot.type);
     slot.error = "缺失插件";
     if (it == descriptions.end() || !File(it->second.fileOrIdentifier).exists()) return {};
@@ -644,6 +693,9 @@ void Plugins::open(const Id& id, Plan& plan) {
     fx->markEdited();
     editors[id] = std::make_unique<Editor>(*fx->processor);
     send(object({{"type", "editor"}, {"id", Text(id)}, {"open", true}}));
+}
+void Plugins::closeEditor(const Id& id) {
+    if (editors.erase(id)) send(object({{"type", "editor"}, {"id", Text(id)}, {"open", false}}));
 }
 void Plugins::closeAll() {
     for (const auto& [id, editor] : editors)
@@ -683,7 +735,13 @@ void Plugins::poll(Plan* plan, const Id& scene) {
         if (worker.joinable()) worker.join();
         progress = Text();
         skipped = item["skipped"];
-        load(item["list"]);
+        // A VST3-only scan must not discard previously discovered VST2
+        // entries. Keep the metadata dormant without inspecting their files.
+        auto list = item["list"];
+        if (!legacyEnabled && cache.isArray())
+            for (const auto& entry : *cache.getArray())
+                if (legacyTypes.contains(str(entry["effect"]["type"]))) list.append(entry);
+        load(std::move(list));
         if (!root.getChildFile("catalog.json").replaceWithText(json(cache)))
             error(send, Text::fromUTF8("插件列表无法写入用户目录"));
         catalog();

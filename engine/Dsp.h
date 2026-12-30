@@ -180,6 +180,7 @@ struct Slot {
     // An empty reason means the processor is usable.
     std::string error;
     BuiltinParams params;
+    bool vst2 = false; // Format of a saved slot, including when its module is unavailable.
 };
 
 std::unique_ptr<Effect> builtin(Slot& slot, int rate, int channels);

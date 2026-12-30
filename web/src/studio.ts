@@ -73,6 +73,8 @@ type State = {
   }
   safe: boolean
   catalog: Effect[]
+  vst2Enabled: boolean
+  scanned: boolean
   scanning: string
   failures: number
   skipped: SkippedModule[]
@@ -117,6 +119,8 @@ let state: State = {
   folders: [],
   safe: false,
   catalog: [],
+  vst2Enabled: false,
+  scanned: false,
   scanning: '',
   failures: 0,
   skipped: [],
@@ -572,7 +576,9 @@ function receive(msg: HostMessage) {
     case 'catalog':
       patch({
         folders: msg.folders ?? state.folders,
-        catalog: msg.list,
+        vst2Enabled: msg.vst2Enabled === true,
+        scanned: msg.scanned ?? msg.list.length > 0,
+        catalog: msg.vst2Enabled === true ? msg.list : msg.list.filter((effect) => effect.format !== 'VST2'),
         scanning: msg.scanning,
         failures: msg.failures,
         skipped: msg.skipped ?? [],
