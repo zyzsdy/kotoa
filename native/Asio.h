@@ -20,6 +20,7 @@ struct AsioEndpoint {
 struct AsioConfig {
     int frames{}; // 0 = driver preferred
     int rate{};   // 0 = follow the hardware clock
+    bool enabled = true; // Scenes saved before the switch allowed ASIO.
     bool operator==(const AsioConfig&) const = default;
 };
 inline constexpr int asioRates[]{44100, 48000, 88200, 96000, 176400, 192000};

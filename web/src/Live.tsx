@@ -12,7 +12,7 @@ import {
 } from 'lucide-react'
 import { send, subscribeMeters } from './bridge'
 import { orderedMixers } from './geometry'
-import { nameOf, dbText, localFault, outgoing, trace, type Track } from './model'
+import { nameOf, dbText, disabledReason, localFault, outgoing, trace, type Track } from './model'
 import { Fader, faderStep, Gain, guardState, Meter, Mute, Resume, tint, wheelDirection } from './Controls'
 import { bypass, moveLiveMixer, patch, toggleTrace, useStudio } from './studio'
 import { MixerSwitch } from './Stereo'
@@ -264,22 +264,26 @@ export function Live() {
                 <button onClick={() => toggleTrace(n.id)}>
                   <i className={'led ' + (status === 'online' ? '' : 'off')} />
                   <b>{nameOf(n)}</b>
-                  <small>{d?.name || tr('物理输出')}</small>
+                  <small>
+                    {status === 'disabled' ? n.deviceName || n.device : d?.name || tr('物理输出')}
+                  </small>
                 </button>
                 <Meter node={n} horizontal />
                 {status === 'guarded' && d ? (
                   <Resume device={d} />
                 ) : (
                   <button className="dest-sources" data-hint={label} onClick={() => toggleTrace(n.id)}>
-                    {status === 'offline'
-                      ? tr('设备已断开')
-                      : status === 'unbound'
-                        ? tr('未选择设备')
-                        : s.panic
-                          ? tr('总静音中')
-                          : info.echo
-                            ? tr('⚠ 可能混入连麦回传')
-                            : label || tr('当前无可听来源')}
+                    {status === 'disabled'
+                      ? disabledReason(s.scene, n.device)
+                      : status === 'offline'
+                        ? tr('设备已断开')
+                        : status === 'unbound'
+                          ? tr('未选择设备')
+                          : s.panic
+                            ? tr('总静音中')
+                            : info.echo
+                              ? tr('⚠ 可能混入连麦回传')
+                              : label || tr('当前无可听来源')}
                   </button>
                 )}
               </div>

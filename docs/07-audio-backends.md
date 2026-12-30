@@ -16,16 +16,19 @@
 - [Devices.cpp](../native/Devices.cpp) 在单独线程打开共享模式 WASAPI 端点。枚举、场景绑定和真正打开音频流分开执行。应用音频、物理设备与 OBS 输出在三种后端下均可配合使用。后端管理的原始端点不会同时列为普通输入和输出，避免绕过逻辑路由造成回授。
 - [物理设备格式](https://learn.microsoft.com/en-us/windows/win32/coreaudio/pkey-audioengine-deviceformat)来自 Windows 的共享模式端点属性。只读取属性不会启动采集。连接时用 [GetMixFormat](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-getmixformat) 判断音频引擎声道数，也可在端点未提供属性时补充显示。应用请求 48 kHz 浮点流。单声道输入在进入路由图前复制到双侧，单声道输出在所有引用求和后取左右平均。两声道及以上设备请求立体声流，交给 WASAPI 做格式转换。
 - [声道控制](../engine/Graph.cpp) 在每张设备卡片单独生效。双声道麦克风的原始峰值在提取或合并之前测量。报告两个声道的接口可能只接了一支话筒，短时间一侧安静也可能是正常的立体声内容，因此不根据静音自动改路由。
-- [场景存储](../web/src/sceneStore.ts) 先备份再迁移可辨识的 0.1 预设。原始副本在 WebView2 本地存储的 `kotoa.scenes.v1.v01.<时间>`。保留自定义的测试驱动路由。当前后端保存在场景的 `backend` 中。在当前场景手动修改后端时，释放旧连接，保留节点、插件和连线，等待逐路确认。
+- [场景存储](../web/src/sceneStore.ts) 先备份再迁移可辨识的 0.1 预设。原始副本在 WebView2 本地存储的 `kotoa.scenes.v1.v01.<时间>`。保留自定义的测试驱动路由。当前后端保存在场景的 `backend` 中。关闭虚拟后端仅停止虚拟跳线。重新启用时释放新后端接管的 WASAPI 端点，保留其他连接。直接在两个虚拟后端之间切换时，释放所有旧连接，保留节点、插件和连线，等待逐路确认。
 
 | 场景后端 | Kotoa 输入 | Kotoa 输出 | 运行条件 |
 | --- | --- | --- | --- |
-| `cable`（默认） | 应用或物理来源 | `mic:1` 写 CABLE Input，对端读 CABLE Output | 用户单独安装随附的标准原包 |
+| `none`（空白和单人模板默认） | 应用或物理来源 | 物理设备和 OBS | 无需虚拟驱动 |
+| `cable`（连麦模板默认） | 应用或物理来源 | `mic:1` 写 CABLE Input，对端读 CABLE Output | 用户单独安装随附的标准原包 |
 | `banana` | `play:1/2` 为 V1 / V2 | `mic:1/2` 为 B1 / B2 | 用户安装 Banana，Kotoa 调用 Remote API |
 | `native` | `play:1..4` 为 Kotoa Play | `mic:1..4` 为 Kotoa Mic | 隔离测试机，独立驱动需测试签名 |
 | 所有后端 | — | `obs:1..4` 在 OBS 里选相同编号 | 随附的 Kotoa 音频源插件 |
 
 ### ASIO 硬件输入与输出
+
+场景字段 `asioEnabled` 独立于虚拟后端。新场景默认关闭，旧场景缺省时仍允许使用。关闭后停止驱动，不接受读取通道、打开面板、连接通道或从连接记录恢复 ASIO 的请求。保留通道绑定和参数，重新启用后等待确认。
 
 [Asio.cpp](../native/Asio.cpp) 通过 [Steinberg ASIO SDK](https://www.steinberg.net/developers/) 的 `IASIO` 接口直接连接 Windows x64 厂商驱动。ASIO 作为物理设备与上表中的任一虚拟后端组合使用。操作见[低延迟监听](quick-start.md#用-asio-声卡低延迟监听)。
 

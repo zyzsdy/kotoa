@@ -495,11 +495,21 @@ void Devices::activate(const Graph& graph, Backend mode, const Id& scene, AsioCo
                        binding.created == port.appBirth && matches(id, binding, mode);
             }
         }
-        if (mode != backend && (!switching || port.isVirtual())) keep = false;
+        if (mode != backend) {
+            // Toggling virtual routing leaves unrelated streams alone. When
+            // enabling it, release any WASAPI endpoint it now manages.
+            if (port.isVirtual() || (!switching && mode != Backend::none && backend != Backend::none))
+                keep = false;
+            else if (backend == Backend::none &&
+                     std::any_of(hardware.begin(), hardware.end(),
+                                 [&](const auto& d) { return d.id == id && d.managed(mode); }))
+                keep = false;
+        }
         if (port.isAsio() && config != asioConfig) keep = false;
         if (!keep) port.shutdown();
     }
     asioConfig = config;
+    if (!config.enabled) asio.stop(); // Cancel outstanding inspection or panel requests too.
     if (backend != mode) {
         closeBridge();
         backend = mode;
@@ -648,6 +658,7 @@ bool Devices::pollAsio() {
 // Some interfaces require duplex activation. Validate every requested
 // endpoint before staging anything, then submit exactly one channel mask.
 void Devices::resumeAsio(const std::vector<Id>& ids) {
+    if (!asioConfig.enabled && !ids.empty()) throw GraphError("当前场景已关闭 ASIO");
     for (const auto& id : ids) {
         if (!live || !selected.contains(id) || !ports.at(id)->isAsio()) throw GraphError("设备尚未绑定");
         if (!asio.available(id)) throw GraphError("ASIO 通道已变化，请重新绑定");
@@ -684,6 +695,8 @@ void Devices::resume(const Id& id) {
             access.open(*port, *it);
         else
             port->resume(*it);
+    } else if (backend == Backend::none) {
+        throw GraphError("当前场景已关闭虚拟音频");
     } else if (backend == Backend::cable) {
         if (port->index != 4 || !cable()) throw GraphError("未检测到唯一的标准 VB-CABLE 播放端");
         port->resume(*cable());
@@ -802,17 +815,19 @@ Value Devices::status() const {
             row(d, true);
         else if (selected.contains(d.id))
             row(d, false);
-    for (const auto& pair : asio.channels()) {
-        HardwareInfo d{pair.id, pair.kind, pair.name};
-        d.format.channels = pair.count;
-        d.format.rate = pair.rate;
-        row(d, true);
-    }
-    for (const auto& id : selected) {
-        const auto& p = *ports.at(id);
-        if (p.isAsio() && std::none_of(asio.channels().begin(), asio.channels().end(),
-                                       [&](const auto& pair) { return pair.id == id; }))
-            row({id, p.kind, {}}, asio.available(id));
+    if (asioConfig.enabled) {
+        for (const auto& pair : asio.channels()) {
+            HardwareInfo d{pair.id, pair.kind, pair.name};
+            d.format.channels = pair.count;
+            d.format.rate = pair.rate;
+            row(d, true);
+        }
+        for (const auto& id : selected) {
+            const auto& p = *ports.at(id);
+            if (p.isAsio() && std::none_of(asio.channels().begin(), asio.channels().end(),
+                                           [&](const auto& pair) { return pair.id == id; }))
+                row({id, p.kind, {}}, asio.available(id));
+        }
     }
     return object({{"type", "devices"},
                    {"asio", asio.status()},
@@ -838,7 +853,7 @@ bool Devices::matches(const Id& id, const Binding& binding, Backend mode) const 
     if (id.starts_with("mic:") || id.starts_with("play:")) {
         if (mode == Backend::banana) return hasBanana;
         if (mode == Backend::native) return installed;
-        return id == "mic:1" && cable() && cable()->id == binding.endpoint;
+        return mode == Backend::cable && id == "mic:1" && cable() && cable()->id == binding.endpoint;
     }
     if (id != binding.endpoint || id.starts_with("unbound:")) return false;
     if (id.starts_with("asio:")) return !binding.pid && !binding.created && asio.available(id);
@@ -863,7 +878,7 @@ void Devices::reopen(const Connections& saved) {
         auto& port = *ports.at(id);
         if (port.opening || port.ready) continue;
         if (port.isAsio()) {
-            group.push_back(id);
+            if (asioConfig.enabled) group.push_back(id);
             continue;
         }
         try {
@@ -914,7 +929,7 @@ bool Devices::restore(const Value& previous) {
     const auto parse = [](const Value& value, Connections& result) {
         const auto* open = value["open"].getArray();
         if (!open || open->size() > 256 || !value["backend"].isInt() || int(value["backend"]) < 0 ||
-            int(value["backend"]) > int(Backend::native))
+            int(value["backend"]) > int(Backend::none))
             return false;
         result.mode = Backend(int(value["backend"]));
         for (const auto& v : *open) {

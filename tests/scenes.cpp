@@ -292,6 +292,14 @@ void testConnections() {
     CHECK(devices.restore(legacy) && in->ready && out->ready);
     devices.activate(graph, Backend::banana, "B");
     CHECK(!in->ready && !out->ready);
+    devices.activate(graph, Backend::cable, "A");
+    devices.activate(graph, Backend::none, "A");
+    CHECK(in->ready && out->ready);
+    audio.devices.back().role = EndpointRole::cableSend;
+    devices.refresh();
+    CHECK(in->ready && out->ready);
+    devices.activate(graph, Backend::cable, "A");
+    CHECK(in->ready && !out->ready);
 }
 
 void run(const File& root, const File& vst2, const File& vst3) {

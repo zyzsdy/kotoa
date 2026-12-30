@@ -81,7 +81,37 @@ export function useAsioChoice() {
   const id = [asio.frames ? asio.driver : undefined, chosen, asio.driver, linked].find((id) =>
     asio.drivers.some((d) => d.id === id),
   )
-  return { id: id || asio.drivers[0]?.id, choose }
+  return { id: scene.asioEnabled === false ? undefined : id || asio.drivers[0]?.id, choose }
+}
+
+export function AsioSwitch() {
+  const s = useStudio()
+  const enabled = s.scene.asioEnabled !== false
+  const toggle = () =>
+    edit((scene) => {
+      scene.asioEnabled = !enabled
+    })
+  return (
+    <button
+      className="audio-switch"
+      role="switch"
+      aria-label={tr('启用 ASIO')}
+      aria-checked={enabled}
+      disabled={locked(s)}
+      onClick={() => {
+        if (enabled && (s.asio.frames || s.asio.busy))
+          confirmAction(
+            tr('关闭 ASIO？'),
+            tr('将停止所有 ASIO 通道。保留绑定和连线，重新启用后需确认连接。'),
+            tr('关闭 ASIO'),
+            toggle,
+          )
+        else toggle()
+      }}
+    >
+      <span />
+    </button>
+  )
 }
 
 export function AsioSetup({ id, choose }: { id?: string; choose?: (id: string) => void }) {
@@ -93,6 +123,13 @@ export function AsioSetup({ id, choose }: { id?: string; choose?: (id: string) =
   const rate = s.scene.asioRate ?? 0
   const active = id === asio.driver
   const unsupported = !!size && driver?.buffers && !driver.buffers.includes(size)
+  if (s.scene.asioEnabled === false)
+    return choose ? (
+      <div className="setting">
+        {tr('启用 ASIO')}
+        <AsioSwitch />
+      </div>
+    ) : null
   if (!driver) return <p>{!native ? tr('仅桌面端') : tr('未找到 ASIO 驱动')}</p>
   const bound = new Set(s.scene.nodes.map((node) => node.device).filter((key) => asioDriver(key) === id))
   const group = s.devices.filter((d) => bound.has(d.id) && d.name && d.state !== 'offline')

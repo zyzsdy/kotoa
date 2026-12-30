@@ -13,7 +13,7 @@ import {
   X,
 } from 'lucide-react'
 import { native, send } from './bridge'
-import { AsioSetup, useAsioChoice } from './Asio'
+import { AsioSetup, AsioSwitch, useAsioChoice } from './Asio'
 import { nameOf, backendNames, isObs, isProcess, isVirtual, virtualDevices, type Backend } from './model'
 import { close, confirmAction, edit, locked, useStudio } from './studio'
 
@@ -21,6 +21,7 @@ export function Connections() {
   const s = useStudio()
   const current = s.scene.backend
   const asio = useAsioChoice()
+  const asioEnabled = s.scene.asioEnabled !== false
   const installed = { cable: s.cable, banana: s.banana, native: s.driver }
   const capacities = { cable: tr('1 路麦克风'), banana: tr('2 入 / 2 出'), native: tr('4 入 / 4 出') }
   const obsBuses = s.devices.filter((d) => isObs(d.id) && d.listening)
@@ -34,16 +35,33 @@ export function Connections() {
       edit((scene) => {
         scene.backend = mode
         for (const n of scene.nodes) {
-          if (!isVirtual(n.device)) continue
+          if (!isVirtual(n.device) || mode === 'none') continue
           const next = supported.find((d) => d.id === n.device)?.name
           if (next && n.name === n.deviceName) n.name = next
           n.deviceName = next
         }
       })
+    if (mode === 'none') {
+      if (!missing.length && !s.bananaConnected) return run()
+      return confirmAction(
+        tr('关闭虚拟音频？'),
+        (s.bananaConnected ? tr('Banana 将恢复自身路由，请先在通话应用中静音。') : '') +
+          (missing.length
+            ? tr('以下节点将保留连线并离线，直到重新绑定或切回原后端。') +
+              missing.map((n) => nameOf(n)).join(tr('、'))
+            : ''),
+        tr('关闭虚拟音频'),
+        run,
+      )
+    }
     if (native || missing.length)
       confirmAction(
         tr('切换到 {0}？', backendNames[mode]),
-        (native ? tr('将停止所有外部音频，切换后需逐路确认。') : '') +
+        (native
+          ? current === 'none'
+            ? tr('新后端接管的 Windows 端点将断开，虚拟设备需确认连接。')
+            : tr('将停止所有外部音频，切换后需逐路确认。')
+          : '') +
           (missing.length
             ? tr('以下节点将保留连线并离线，直到重新绑定或切回原后端。') +
               missing.map((n) => nameOf(n)).join(tr('、'))
@@ -86,8 +104,18 @@ export function Connections() {
       <h4>
         <SlidersHorizontal size={14} />
         {tr('ASIO 低延迟设备')}
+        <small>
+          {!asioEnabled
+            ? tr('已关闭')
+            : s.asio.frames
+              ? tr('已连接')
+              : s.asio.busy
+                ? tr('连接中')
+                : tr('未连接')}
+        </small>
+        <AsioSwitch />
       </h4>
-      <AsioSetup {...asio} />
+      {asioEnabled && <AsioSetup {...asio} />}
       <hr />
       <h4>
         <Monitor size={14} /> {tr('OBS 音频源')}{' '}
@@ -125,6 +153,16 @@ export function Connections() {
         <Mic2 size={14} />
         {tr('虚拟音频后端')} <small>{tr('随当前场景保存')}</small>
       </h4>
+      <button
+        className="backend-option"
+        aria-pressed={current === 'none'}
+        disabled={locked(s)}
+        onClick={() => change('none')}
+      >
+        <span>{current === 'none' && <Check size={13} />}</span>
+        <b>{tr('不使用虚拟音频')}</b>
+        <small>{tr('OBS 仍可用')}</small>
+      </button>
       {(['cable', 'banana', 'native'] as const).map((mode) => (
         <button
           key={mode}
@@ -142,56 +180,62 @@ export function Connections() {
           />
         </button>
       ))}
-      <div className="notice">
-        <b>
-          {backendNames[current]} ·{' '}
-          {!native
-            ? tr('桌面端检测')
-            : current === 'banana' && s.bananaConnected
-              ? tr('已接管 B1 / B2')
-              : installed[current]
-                ? tr('已检测到')
-                : tr('未检测到')}
-        </b>
-        {current === 'cable' ? (
-          <>
-            <small>{tr('腾讯会议麦克风选择 CABLE Output。Kotoa 自动发送到 CABLE Input。')}</small>
-            {!s.cable && (
-              <small>{tr('解压原版安装包，以管理员身份运行 VBCABLE_Setup_x64.exe，安装后重启电脑。')}</small>
-            )}
-            <small>{tr('VB-Audio 捐赠软件 · www.vb-cable.com。欢迎支持作者，专业使用请购买许可。')}</small>
-            <div className="resource-row">
-              <button disabled={!native} onClick={() => send('openResource', { id: 'cable' })}>
-                <FolderOpen size={13} />
-                {tr('原版安装包')}
-              </button>
-              <button disabled={!native} onClick={() => send('openResource', { id: 'vbweb' })}>
-                {tr('官网与捐赠')} <ExternalLink size={12} />
-              </button>
-            </div>
-          </>
-        ) : current === 'banana' ? (
-          <>
-            <small>
-              {tr(
-                '安装 Banana 后，首次确认虚拟设备时自动连接。在接管期间 B1 / B2 仅接收 Kotoa 混音。退出后恢复 Banana 自身路由。',
+      {current !== 'none' && (
+        <div className="notice">
+          <b>
+            {backendNames[current]} ·{' '}
+            {!native
+              ? tr('桌面端检测')
+              : current === 'banana' && s.bananaConnected
+                ? tr('已接管 B1 / B2')
+                : installed[current]
+                  ? tr('已检测到')
+                  : tr('未检测到')}
+          </b>
+          {current === 'cable' ? (
+            <>
+              <small>{tr('腾讯会议麦克风选择 CABLE Output。Kotoa 自动发送到 CABLE Input。')}</small>
+              {!s.cable && (
+                <small>
+                  {tr('解压原版安装包，以管理员身份运行 VBCABLE_Setup_x64.exe，安装后重启电脑。')}
+                </small>
               )}
+              <small>{tr('VB-Audio 捐赠软件 · www.vb-cable.com。欢迎支持作者，专业使用请购买许可。')}</small>
+              <div className="resource-row">
+                <button disabled={!native} onClick={() => send('openResource', { id: 'cable' })}>
+                  <FolderOpen size={13} />
+                  {tr('原版安装包')}
+                </button>
+                <button disabled={!native} onClick={() => send('openResource', { id: 'vbweb' })}>
+                  {tr('官网与捐赠')} <ExternalLink size={12} />
+                </button>
+              </div>
+            </>
+          ) : current === 'banana' ? (
+            <>
+              <small>
+                {tr(
+                  '安装 Banana 后，首次确认虚拟设备时自动连接。在接管期间 B1 / B2 仅接收 Kotoa 混音。退出后恢复 Banana 自身路由。',
+                )}
+              </small>
+              <small>
+                {tr('VB-Audio 捐赠软件 · www.voicemeeter.com。欢迎支持作者，专业使用请购买许可。')}
+              </small>
+              <button
+                className="full"
+                disabled={!native}
+                onClick={() => send('openResource', { id: 'banana' })}
+              >
+                {tr('从 VB-Audio 官网下载')} <ExternalLink size={12} />
+              </button>
+            </>
+          ) : (
+            <small>
+              {tr('仅供隔离测试机。需要自行对独立驱动包完成测试签名并安装，日常电脑请使用其他后端。')}
             </small>
-            <small>{tr('VB-Audio 捐赠软件 · www.voicemeeter.com。欢迎支持作者，专业使用请购买许可。')}</small>
-            <button
-              className="full"
-              disabled={!native}
-              onClick={() => send('openResource', { id: 'banana' })}
-            >
-              {tr('从 VB-Audio 官网下载')} <ExternalLink size={12} />
-            </button>
-          </>
-        ) : (
-          <small>
-            {tr('仅供隔离测试机。需要自行对独立驱动包完成测试签名并安装，日常电脑请使用其他后端。')}
-          </small>
-        )}
-      </div>
+          )}
+        </div>
+      )}
     </>
   )
 }

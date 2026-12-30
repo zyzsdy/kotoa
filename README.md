@@ -16,7 +16,8 @@
 
 | 场景 | 连接方式 |
 | --- | --- |
-| 专业声卡低延迟监听（源码版） | 在[添加节点 → ASIO](docs/quick-start.md#用-asio-声卡低延迟监听)中选择厂商 x64 驱动，读取单声道和立体声通道，配置场景采样率和缓冲 |
+| 仅使用物理设备、应用和 OBS（源码版） | 在左下角「音频连接」中选择「不使用虚拟音频」，也可单独关闭 ASIO。两项设置都随场景保存 |
+| 专业声卡低延迟监听（源码版） | 在[添加节点 → ASIO](docs/quick-start.md#用-asio-声卡低延迟监听)中启用 ASIO 并选择厂商 x64 驱动，读取单声道和立体声通道，配置场景采样率和缓冲 |
 | 直播与录制 | 从 Kotoa 安装随附的 x64 插件，在 OBS 添加「Kotoa 音频源」并选 OBS 1。可用四路，无需安装虚拟声卡 |
 | 腾讯会议与直播同时使用 | 默认后端 VB-CABLE。独立安装随附的标准原包，在腾讯会议选麦克风 `CABLE Output`。默认只有人声送到会议，来宾声音进入 OBS |
 | 另需两对虚拟端点 | 自行安装 [Voicemeeter Banana](https://vb-audio.com/Voicemeeter/banana.htm)，在 Kotoa 切至 Banana。首次确认后通过 Remote API 连接 V1/V2 并接管 B1/B2 |

@@ -9,7 +9,8 @@
 #include <set>
 
 namespace kotoa {
-enum class Backend { cable, banana, native };
+// Numeric values are persisted in connections.json.
+enum class Backend { cable, banana, native, none };
 enum class EndpointRole { regular, cableSend, cableOther, voicemeeter };
 EndpointRole classifyEndpoint(Kind, const Text& association, const Text& adapter, const Text& description,
                               const Text& name);
@@ -112,7 +113,10 @@ class Devices {
     static std::vector<HardwareInfo> enumerate();
     std::shared_ptr<Port> bind(const Id& id, Kind kind);
     void activate(const Graph& graph, Backend mode, const Id& scene = {}, AsioConfig config = {});
-    void inspectAsio(const Id& driver, bool panel) { asio.inspect(driver, panel); }
+    void inspectAsio(const Id& driver, bool panel) {
+        if (!asioConfig.enabled) throw GraphError("当前场景已关闭 ASIO");
+        asio.inspect(driver, panel);
+    }
     bool pollAsio();
     AsioConfig asioConfig;
     void refresh();

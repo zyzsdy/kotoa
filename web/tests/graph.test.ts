@@ -18,6 +18,16 @@ import {
 import { align, arrange, bounds, cable, input, magnet, orderedMixers, output, size } from '../src/geometry'
 
 describe('routing', () => {
+  it('supports OBS without a virtual backend and validates the ASIO switch', () => {
+    for (const scene of [newScene('Empty'), template(false)]) {
+      expect(scene).toMatchObject({ backend: 'none', asioEnabled: false })
+      expect(virtualDevices(scene.backend).map((d) => d.id)).toEqual(['obs:1', 'obs:2', 'obs:3', 'obs:4'])
+      checkScene(scene)
+      expect(() => checkScene(Object.assign({}, scene, { asioEnabled: 'false' }))).toThrow('ASIO')
+      delete scene.asioEnabled
+      checkScene(scene)
+    }
+  })
   it('templates are valid, fixed IDs are stable per scene', () => {
     for (const call of [false, true]) {
       const scene = template(call)

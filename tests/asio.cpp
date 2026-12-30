@@ -222,6 +222,31 @@ struct Fixture {
     }
 };
 
+void disabledScene() {
+    Fixture f;
+    f.activate(128);
+    f.duplex();
+    const int starts = f.driver.starts;
+    f.devices.activate(f.graph, Backend::none, "a", {128, 48000});
+    CHECK(f.in->ready && f.out->ready && f.driver.starts == starts);
+    const auto authorized = f.devices.startupState();
+    f.devices.activate(f.graph, Backend::none, "a", {128, 48000, false});
+    eventually([&] { return !f.driver.references && !f.clock.externalFrames; });
+    CHECK(!f.in->ready && !f.out->ready && !f.status().hasProperty("frames"));
+    CHECK(f.devices.restore(authorized));
+    f.devices.refresh();
+    rejects([&] { f.devices.inspectAsio(first, false); });
+    rejects([&] { f.devices.inspectAsio(first, true); });
+    rejects([&] { f.devices.resume(f.mic); });
+    rejects([&] { f.devices.resumeAsio({f.mic, f.phones}); });
+    const auto inventory = f.devices.status();
+    for (const auto& row : *inventory["devices"].getArray())
+        CHECK(!str(row["id"]).starts_with("asio:"));
+    f.devices.activate(f.graph, Backend::none, "a", {128, 48000});
+    CHECK(!f.in->opening && !f.out->opening && !f.in->ready && !f.out->ready && f.driver.starts == starts);
+    f.duplex();
+}
+
 void formats() {
     for (int base : {0, 16})
         for (int format : {0, 1, 2, 3, 4, 8, 9, 10, 11}) {
@@ -639,6 +664,10 @@ void sessionRouting() {
         sync(session, 3);
         CHECK(int(rejected["tx"]) == 3 && active(out));
         put(scene, "asioBuffer", 64);
+        put(scene, "asioEnabled", "false");
+        sync(session, 30);
+        CHECK(int(rejected["tx"]) == 30 && active(out));
+        put(scene, "asioEnabled", true);
         CHECK(session.shutdown() && !d.references);
     }
     const int before = d.starts;
@@ -658,6 +687,22 @@ void sessionRouting() {
             return active(in) && active(out);
         });
         CHECK(d.starts == before + 1 && d.buffers.size() == 4);
+        put(scene, "backend", "none");
+        put(scene, "asioEnabled", false);
+        sync(restored, 6);
+        CHECK(int(ack["tx"]) == 6 && !active(in) && !active(out) && active("capture:fake"));
+        eventually([&] { return !d.references; });
+        put(scene, "asioEnabled", true);
+        sync(restored, 7);
+        CHECK(int(ack["tx"]) == 7 && !active(in) && !active(out) && active("capture:fake"));
+        auto ids = array();
+        ids.append(Text(in));
+        ids.append(Text(out));
+        restored.command(object({{"type", "resumeAsio"}, {"sceneId", "live"}, {"ids", ids}}));
+        eventually([&] {
+            restored.tick();
+            return active(in) && active(out);
+        });
         restored.command(object({{"type", "holdAsio"}}));
         CHECK(!active(in) && !active(out) && active("capture:fake"));
         eventually([&] { return !d.references; });
@@ -709,6 +754,7 @@ int main() {
     CHECK(SetEnvironmentVariableW(L"KOTOA_OBS_TEST_ID", std::to_wstring(obslink::nowNs()).c_str()));
     juce::ScopedJuceInitialiser_GUI init;
     formats();
+    disabledScene();
     for (int frames : {32, 64, 128, 256, 512, 1024, 2048}) rendering(frames);
     selection();
     driverSettings();

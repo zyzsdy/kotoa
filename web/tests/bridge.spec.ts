@@ -1064,6 +1064,48 @@ const asioActive = {
   xruns: 2,
 }
 
+test('turning off virtual audio and ASIO preserves wiring and stays off after reload', async ({
+  page: p,
+}) => {
+  const open = () => p.locator('footer button').first().click()
+  const panel = p.locator('.connections')
+  const toggle = panel.getByRole('switch', { name: '启用 ASIO' })
+  const scene = () => p.evaluate(() => window.calls.filter((c) => c.type === 'sync').at(-1)!.scene)
+  const initial = await scene()
+  await reply(p, { type: 'devices', driver: false, devices: [virtual], asio: { drivers: [asioDriver] } })
+  await open()
+  await expect(toggle).not.toBeChecked()
+  await expect(panel.locator('.asio-setup')).toHaveCount(0)
+  await toggle.click()
+  await expect(panel.locator('.asio-setup')).toBeVisible()
+  await panel.getByText('不使用虚拟音频').click()
+  await expect(p.getByRole('dialog')).toContainText('腾讯会议麦克风')
+  await p.getByRole('button', { name: '关闭虚拟音频', exact: true }).click()
+  expect(await scene()).toMatchObject({ backend: 'none', asioEnabled: true, wires: initial.wires })
+  await reply(p, { type: 'devices', driver: false, devices: [asioIn], asio: { drivers: [asioDriver] } })
+  await node(p, 'usb').locator('.node-name').click()
+  await p.locator('.inspector select').first().selectOption(asioIn.id)
+  await reply(p, { type: 'devices', driver: false, devices: [asioIn], asio: asioActive })
+  await open()
+  await toggle.click()
+  await p.getByRole('button', { name: '关闭 ASIO', exact: true }).click()
+  await p.reload()
+  await expect(node(p, 'meeting')).toContainText('已关闭')
+  await expect(node(p, 'usb')).toContainText('已关闭')
+  const saved = await scene()
+  expect(saved).toMatchObject({ backend: 'none', asioEnabled: false, wires: initial.wires })
+  expect(saved.nodes.find((n) => n.id === 'usb')?.device).toBe(asioIn.id)
+  expect(saved.nodes.find((n) => n.id === 'meeting')?.device).toBe('mic:1')
+  await expect(p.locator('footer')).not.toContainText('未检出')
+  await open()
+  await expect(toggle).not.toBeChecked()
+  await expect(panel.locator('.backend-option[aria-pressed=true]')).toContainText('不使用虚拟音频')
+  await expect(panel.locator('.notice')).toHaveCount(0)
+  await p.keyboard.press('Escape')
+  await p.locator('.view-switch').getByText('直播控台').click()
+  await expect(p.locator('.dest-monitor.disabled')).toContainText('当前场景已关闭虚拟音频')
+})
+
 test('ASIO discovery, buffer selection, binding, start and diagnostics stay independent of virtual routing', async ({
   page: p,
 }) => {
@@ -1077,6 +1119,8 @@ test('ASIO discovery, buffer selection, binding, start and diagnostics stay inde
   const add = p.locator('.popover.add')
   await add.getByRole('button', { name: 'ASIO', exact: true }).click()
   expect(await p.evaluate(() => window.calls.map((c) => c.type))).toEqual(['ready', 'sync'])
+  await add.getByRole('switch', { name: '启用 ASIO' }).click()
+  expect(await p.evaluate(() => window.calls.at(-1)?.scene.asioEnabled)).toBe(true)
   await add.getByText('驱动面板').click()
   expect(await p.evaluate(() => window.calls.at(-1))).toMatchObject({ type: 'asioPanel', id: asioDriver.id })
   await add.getByText('读取通道').click()
@@ -1180,6 +1224,9 @@ test('ASIO setup and driver latency fit both themes and three languages at minim
   ]
   const ready = { drivers: [asioDriver], driver: asioDriver.id }
   await reply(p, { type: 'devices', driver: false, devices, asio: ready })
+  await p.locator('footer button[data-hint="音频连接与虚拟后端"]').click()
+  await p.locator('.connections').getByRole('switch').click()
+  await p.keyboard.press('Escape')
   await node(p, 'usb').locator('.node-name').click()
   await p.locator('.inspector select').first().selectOption(asioIn.id)
   const check = async (selector: string) => {
@@ -1198,6 +1245,10 @@ test('ASIO setup and driver latency fit both themes and three languages at minim
       await p.locator('.global-trigger').click()
       await p.locator('.preferences select').selectOption(lang)
       await p.locator('.close-settings').click()
+      await p.locator('footer button').first().click()
+      await expect(p.locator('.connections').getByRole('switch')).toBeChecked()
+      await check('.connections, .connections h4, .connections .backend-option')
+      await p.keyboard.press('Escape')
       await p.locator('.tools .primary').first().click()
       const add = p.locator('.popover.add')
       await add.getByRole('button', { name: 'ASIO', exact: true }).click()

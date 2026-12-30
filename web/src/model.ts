@@ -2,8 +2,11 @@
 import { tr } from './i18n.ts'
 import { channelModes, defaultParams, validParams, type BuiltinParams, type ChannelMode } from './builtins.ts'
 export type Kind = 'source' | 'mixer' | 'destination'
-export type Backend = 'cable' | 'banana' | 'native'
+export type Backend = 'none' | 'cable' | 'banana' | 'native'
 export const backendNames: Record<Backend, string> = {
+  get none() {
+    return tr('虚拟音频已关闭')
+  },
   cable: 'VB-CABLE',
   banana: 'Voicemeeter Banana',
   get native() {
@@ -59,6 +62,7 @@ export type Wire = {
 export type Scene = {
   id: string
   backend: Backend
+  asioEnabled?: boolean // Older scenes allowed ASIO without an explicit switch.
   asioBuffer?: number // 0 or absent selects the driver's preferred size.
   asioRate?: number // 0 or absent leaves the device clock alone.
   layoutVersion?: number
@@ -122,6 +126,7 @@ export function virtualDevices(backend: Backend): Device[] {
     state: 'offline',
   })
   const obs = [1, 2, 3, 4].map((i) => make('obs:' + i, 'OBS ' + i))
+  if (backend === 'none') return obs
   if (backend === 'cable') return [make('mic:1', 'VB-CABLE · CABLE Output'), ...obs]
   if (backend === 'banana')
     return [
@@ -141,6 +146,11 @@ export const isVirtual = (device: string) => /^(play|mic):[1-4]$/.test(device)
 export const isProcess = (id: string) => id.startsWith('process:') || id.startsWith('unbound:process:')
 export const isObs = (id: string) => /^obs:[1-4]$/.test(id)
 export const isAsio = (id: string) => id.startsWith('asio:')
+export function disabledReason(scene: Scene, id: string) {
+  if (scene.backend === 'none' && isVirtual(id)) return tr('当前场景已关闭虚拟音频')
+  if (scene.asioEnabled === false && isAsio(id)) return tr('当前场景已关闭 ASIO')
+  return ''
+}
 export const asioDriver = (id: string) => (isAsio(id) ? id.split(':')[2] : undefined)
 export const isPhysical = (id: string) => /^(asio:|capture:|render:|unbound:(input|output)$)/.test(id)
 function validAsio(id: string, kind: Kind) {
@@ -215,7 +225,7 @@ export const localFault = (p: Slot, n: Track) =>
 export function deviceLabel(n: Track, d?: Device) {
   if (isProcess(n.device)) return tr('进程捕获 · ') + (d?.name || n.deviceName || tr('待选择应用'))
   if (isObs(n.device)) return tr('OBS 音频源 · OBS ') + n.device.slice(-1)
-  if (isVirtual(n.device)) return d?.name || tr('当前后端不提供此端点')
+  if (isVirtual(n.device)) return d?.name || n.deviceName || tr('当前后端不提供此端点')
   if (isAsio(n.device)) return 'ASIO · ' + (d?.name || n.deviceName || tr('待选择设备'))
   if (d?.name || n.deviceName) return 'WASAPI · ' + (d?.name || n.deviceName)
   return (n.kind === 'source' ? tr('物理输入') : tr('物理输出')) + ' · ' + tr('待选择设备')
@@ -244,10 +254,11 @@ export function newNode(kind: Kind, name: string, props: Partial<Track> = {}): T
   }
 }
 export function newScene(name: string): Scene {
-  return { id: uid(), name, backend: 'cable', layoutVersion: 2, nodes: [], wires: [] }
+  return { id: uid(), name, backend: 'none', asioEnabled: false, layoutVersion: 2, nodes: [], wires: [] }
 }
 export function template(call = true): Scene {
   const scene = newScene(call ? '日常连麦直播' : '单人游戏直播')
+  if (call) scene.backend = 'cable'
   scene.preset = true
   const add = (
     id: string,
@@ -338,7 +349,9 @@ export function checkScene(scene: Scene) {
   if (!scene || !scene.name?.trim() || !Array.isArray(scene.nodes) || !Array.isArray(scene.wires))
     throw Error(tr('场景数据不完整'))
   add(scene.id)
-  if (!['cable', 'banana', 'native'].includes(scene.backend)) throw Error(tr('未知的虚拟音频后端'))
+  if (!['none', 'cable', 'banana', 'native'].includes(scene.backend)) throw Error(tr('未知的虚拟音频后端'))
+  if (scene.asioEnabled !== undefined && typeof scene.asioEnabled !== 'boolean')
+    throw Error(tr('ASIO 开关无效'))
   if (
     scene.asioBuffer !== undefined &&
     (!Number.isInteger(scene.asioBuffer) || scene.asioBuffer < 0 || scene.asioBuffer > 2048)

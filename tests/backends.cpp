@@ -262,6 +262,28 @@ void link() {
     port->write(mix, 240);
     CHECK(receiver.receive(rx, stamp) && rx[0].left == 0 && rx[239].right == 0);
     panic = false;
+    Node mic;
+    mic.kind = Kind::destination;
+    mic.device = "mic:1";
+    graph.nodes.push_back(mic);
+    auto virtualMic = devices.bind(mic.device, mic.kind);
+    devices.activate(graph, Backend::none);
+    CHECK(port->ready && !virtualMic->ready);
+    bool blocked = false;
+    try {
+        devices.resume(mic.device);
+    } catch (const GraphError&) {
+        blocked = true;
+    }
+    CHECK(blocked && !virtualMic->ready);
+    const auto status = devices.status();
+    CHECK(status["devices"].size() == 4);
+    for (const auto& row : *status["devices"].getArray()) CHECK(str(row["id"]).starts_with("obs:"));
+    const auto noBackend = devices.startupState();
+    devices.hold("obs:2");
+    CHECK(devices.restore(noBackend) && port->ready);
+    devices.activate(graph, Backend::cable);
+    CHECK(port->ready && !virtualMic->ready);
     for (int packet = 0; packet < 15; ++packet) port->write(mix, 240);
     CHECK(receiver.receive(rx, stamp) && !receiver.receive(rx, stamp)); // stale backlog
     port->write(mix, 240);

@@ -168,7 +168,7 @@
   font-size: 11.5px;
   line-height: 1.55;
 }
-button.vst2-switch {
+button:is(.vst2-switch, .audio-switch) {
   display: block;
   width: 36px;
   height: 21px;
@@ -176,7 +176,7 @@ button.vst2-switch {
   padding: 2px;
   background: var(--border);
 }
-.vst2-switch span {
+:is(.vst2-switch, .audio-switch) span {
   display: block;
   width: 15px;
   height: 15px;
@@ -185,21 +185,21 @@ button.vst2-switch {
   box-shadow: 0 1px 3px #05081533;
   transition: transform 120ms ease;
 }
-button.vst2-switch[aria-checked='true'] {
+button:is(.vst2-switch, .audio-switch)[aria-checked='true'] {
   background: var(--cyan);
   border-color: var(--cyan);
 }
-button.vst2-switch:not(:disabled):hover {
+button:is(.vst2-switch, .audio-switch):not(:disabled):hover {
   background: var(--muted);
 }
-button.vst2-switch[aria-checked='true']:not(:disabled):hover {
+button:is(.vst2-switch, .audio-switch)[aria-checked='true']:not(:disabled):hover {
   background: color-mix(in srgb, var(--cyan) 86%, var(--text));
 }
-.vst2-switch[aria-checked='true'] span {
+:is(.vst2-switch, .audio-switch)[aria-checked='true'] span {
   transform: translateX(15px);
 }
 @media (prefers-reduced-motion: reduce) {
-  .vst2-switch span {
+  :is(.vst2-switch, .audio-switch) span {
     transition: none;
   }
 }

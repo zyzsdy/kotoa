@@ -37,6 +37,7 @@ import {
   nameOf,
   dbText,
   deviceLabel,
+  disabledReason,
   isVirtual,
   isObs,
   isPhysical,
@@ -402,6 +403,7 @@ export function DeviceActions({ node: n }: { node: Track }) {
   )
 }
 export function guardState(s: ReturnType<typeof read>, n: Track) {
+  if (disabledReason(s.scene, n.device)) return 'disabled'
   const device = s.devices.find((d) => d.id === n.device)
   return native ? (device?.state ?? (n.device.startsWith('unbound:') ? 'unbound' : 'offline')) : 'online'
 }
@@ -561,23 +563,27 @@ export function EndpointCard({ node: n }: { node: Track }) {
         </>
       ) : (
         <div className={'device-fault ' + status}>
-          <span data-hint={hostText(d?.detail || '')}>
-            {status === 'guarded'
-              ? d?.detail?.includes('失败')
-                ? tr('打开失败')
-                : hostText(d?.detail || '') || tr('安全静音中')
-              : status === 'unbound'
-                ? isProcess(n.device)
-                  ? tr('未选择应用')
-                  : tr('未选择设备')
-                : isProcess(n.device)
-                  ? tr('应用已退出')
-                  : isVirtual(n.device)
-                    ? tr('端点不可用')
-                    : tr('设备已断开')}
+          <span data-hint={disabledReason(s.scene, n.device) || hostText(d?.detail || '')}>
+            {status === 'disabled'
+              ? tr('已关闭')
+              : status === 'guarded'
+                ? d?.detail?.includes('失败')
+                  ? tr('打开失败')
+                  : hostText(d?.detail || '') || tr('安全静音中')
+                : status === 'unbound'
+                  ? isProcess(n.device)
+                    ? tr('未选择应用')
+                    : tr('未选择设备')
+                  : isProcess(n.device)
+                    ? tr('应用已退出')
+                    : isVirtual(n.device)
+                      ? tr('端点不可用')
+                      : tr('设备已断开')}
           </span>
           {status === 'guarded' && d ? (
             <Resume device={d} />
+          ) : status === 'disabled' ? (
+            <button onClick={(e) => menu({ kind: 'connections' }, e.currentTarget)}>{tr('音频连接')}</button>
           ) : (
             <button onClick={() => select([n.id])}>
               {isProcess(n.device) ? tr('选择应用') : tr('选择设备')}

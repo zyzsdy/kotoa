@@ -17,6 +17,7 @@ import {
   nameOf,
   conversion,
   deviceLabel,
+  disabledReason,
   getTaps,
   hasSrc,
   isNative,
@@ -419,7 +420,7 @@ function Hardware({ node: n }: { node: Track }) {
   const d = s.devices.find((t) => t.id === n.device)
   const status = guardState(s, n)
   const list = refs(s.scene, n)
-  const devices = s.devices.filter((d) => d.kind === n.kind)
+  const devices = s.devices.filter((d) => d.kind === n.kind && !disabledReason(s.scene, d.id))
   const uniqueInputs = Array.from(
     new Map(s.scene.nodes.filter((x) => x.kind === 'source').map((t) => [t.device, t])).values(),
   )
@@ -452,13 +453,15 @@ function Hardware({ node: n }: { node: Track }) {
               if (dev) bind(dev)
             }}
           >
-            {!d?.name && (
+            {(!d?.name || status === 'disabled') && (
               <option value={n.device}>
-                {n.deviceName
-                  ? n.deviceName + (status === 'offline' ? tr('（离线）') : '')
-                  : isProcess(n.device)
-                    ? tr('选择应用进程')
-                    : tr('选择设备')}
+                {status === 'disabled'
+                  ? n.deviceName || n.device
+                  : n.deviceName
+                    ? n.deviceName + (status === 'offline' ? tr('（离线）') : '')
+                    : isProcess(n.device)
+                      ? tr('选择应用进程')
+                      : tr('选择设备')}
               </option>
             )}
             {groups.map(
@@ -482,7 +485,7 @@ function Hardware({ node: n }: { node: Track }) {
         </label>
         <div className="notice">
           <b>{deviceLabel(n, d)}</b>
-          {isVirtual(n.device) && d && (
+          {isVirtual(n.device) && s.scene.backend !== 'none' && d && (
             <small>
               {s.scene.backend === 'cable'
                 ? tr('会议软件的麦克风选 CABLE Output，Kotoa 自动发送到 CABLE Input。')
@@ -508,22 +511,24 @@ function Hardware({ node: n }: { node: Track }) {
           )}
           {(isVirtual(n.device) ||
             isObs(n.device) ||
+            isAsio(n.device) ||
             (isPhysical(n.device) && s.asio.drivers.length > 0)) && (
             <button className="full" onClick={(e) => menu({ kind: 'connections' }, e.currentTarget)}>
               {isPhysical(n.device) ? tr('ASIO 低延迟设备') : tr('音频连接与安装说明')}
             </button>
           )}
           <small>
-            {!native
-              ? tr('浏览器预览')
-              : hostText(d?.detail || '') ||
-                (status === 'guarded'
-                  ? tr('已连接，保持安全静音')
-                  : status === 'online'
-                    ? d?.active
-                      ? tr('已连接，音频流已打开')
-                      : tr('已连接')
-                    : tr('设备不可用，请检查连接'))}
+            {disabledReason(s.scene, n.device) ||
+              (!native
+                ? tr('浏览器预览')
+                : hostText(d?.detail || '') ||
+                  (status === 'guarded'
+                    ? tr('已连接，保持安全静音')
+                    : status === 'online'
+                      ? d?.active
+                        ? tr('已连接，音频流已打开')
+                        : tr('已连接')
+                      : tr('设备不可用，请检查连接')))}
           </small>
           {d && status === 'guarded' && <Resume device={d} />}
           {native && d && status === 'online' && (

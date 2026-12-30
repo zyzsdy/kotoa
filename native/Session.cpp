@@ -219,9 +219,13 @@ void Session::sync(const Value& scene, bool force, int tx, const Id& copyFrom) {
         (!rate.isInt() || (int(rate) && std::find(std::begin(asioRates), std::end(asioRates), int(rate)) ==
                                             std::end(asioRates))))
         throw GraphError("ASIO 采样率无效");
-    const AsioConfig config{int(buffer), int(rate)};
+    const bool hasAsioSwitch = scene.hasProperty("asioEnabled");
+    if (hasAsioSwitch && !scene["asioEnabled"].isBool()) throw GraphError("ASIO 开关无效");
+    const AsioConfig config{int(buffer), int(rate), !hasAsioSwitch || bool(scene["asioEnabled"])};
     auto mode = Backend::native; // 0.1 scenes referenced the unsigned driver directly.
-    if (scene["backend"] == "cable")
+    if (scene["backend"] == "none")
+        mode = Backend::none;
+    else if (scene["backend"] == "cable")
         mode = Backend::cable;
     else if (scene["backend"] == "banana")
         mode = Backend::banana;

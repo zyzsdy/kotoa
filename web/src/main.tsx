@@ -217,7 +217,7 @@ function Header() {
 }
 function Footer() {
   const s = useStudio()
-  const installed = { cable: s.cable, banana: s.banana, native: s.driver }[s.scene.backend]
+  const installed = { none: undefined, cable: s.cable, banana: s.banana, native: s.driver }[s.scene.backend]
   const apps = new Set(s.scene.nodes.map((n) => n.device).filter(isProcess))
   const bound = [...apps].filter((id) => id.startsWith('process:')).length
   const obs = new Set(s.scene.nodes.map((n) => n.device).filter((id) => id.startsWith('obs:'))).size
@@ -227,9 +227,9 @@ function Footer() {
         onClick={(e) => menu({ kind: 'connections' }, e.currentTarget)}
         data-hint={tr('音频连接与虚拟后端')}
       >
-        <span className={'driver-light ' + (installed ? 'online' : '')} />
+        {s.scene.backend !== 'none' && <span className={'driver-light ' + (installed ? 'online' : '')} />}
         {backendNames[s.scene.backend]}
-        {native && !installed ? tr(' · 未检出') : ''}
+        {native && s.scene.backend !== 'none' && !installed ? tr(' · 未检出') : ''}
         <span>{tr('进程绑定 {0}/{1} · OBS {2} 路', bound, apps.size, obs)}</span> <ChevronDown size={13} />
       </button>
       {s.panic && <b className="red">{tr('所有目的地已静音')}</b>}

@@ -460,6 +460,9 @@ button.trace-button.active {
 .device-fault button {
   flex: none;
 }
+.device-fault.disabled {
+  color: var(--sub);
+}
 .device-fault.guarded,
 .device-fault.unbound {
   color: light-dark(#915100, #fcd34d);

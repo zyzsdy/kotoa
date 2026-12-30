@@ -184,7 +184,9 @@ function AddMenu() {
                     ? tr('来源 · 应用音频')
                     : tr('来源 · 录音设备')
                 : tab === 'virtual'
-                  ? tr('目的地 · 虚拟麦克风与 OBS 插件')
+                  ? s.scene.backend === 'none'
+                    ? tr('OBS 音频源')
+                    : tr('目的地 · 虚拟麦克风与 OBS 插件')
                   : tr('目的地 · 播放设备')}
             </h4>
             {list.map((d) => {

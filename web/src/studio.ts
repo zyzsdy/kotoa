@@ -525,6 +525,9 @@ export function createScene(copy: boolean) {
       const scene = newScene(name)
       if (copy) {
         scene.backend = original.backend
+        scene.asioEnabled = original.asioEnabled
+        scene.asioRate = original.asioRate
+        scene.asioBuffer = original.asioBuffer
         scene.nodes = structuredClone(original.nodes)
         scene.wires = structuredClone(original.wires)
       }
