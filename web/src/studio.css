@@ -46,8 +46,9 @@ body,
   overscroll-behavior: none;
 }
 .app {
+  --toolbar-height: 37px;
   display: grid;
-  grid-template-rows: 56px 1fr 36px;
+  grid-template-rows: var(--toolbar-height) 1fr 36px;
 }
 main {
   display: flex;
@@ -306,6 +307,13 @@ footer {
   border-bottom: 1px solid var(--line);
   white-space: nowrap;
 }
+.toolbar {
+  --control-height: 28px;
+}
+.toolbar > button,
+.tools > button {
+  height: var(--control-height);
+}
 .logo {
   font-size: 17px;
   font-weight: 850;
@@ -320,8 +328,8 @@ footer {
   background: light-dark(#e0f2ff, #12283a);
   border: 1.4px solid var(--cyan);
   color: var(--cyan);
-  width: 31px;
-  height: 31px;
+  width: var(--control-height);
+  height: var(--control-height);
   border-radius: 9px;
 }
 .scene {
@@ -341,8 +349,10 @@ footer {
 }
 .view-switch {
   margin: 0 10px;
+  padding-block: 1px;
 }
 .view-switch button {
+  height: calc(var(--control-height) - 4px);
   min-width: 80px;
 }
 .view-switch button:last-child {
@@ -373,7 +383,7 @@ footer {
 }
 .undo-pair button {
   color: var(--sub);
-  height: 30px;
+  height: calc(var(--control-height) - 2px);
   width: 31px;
   padding: 0;
   background: transparent;

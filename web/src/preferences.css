@@ -34,7 +34,7 @@
 }
 .toolbar .global-trigger {
   width: 34px;
-  height: 34px;
+  height: var(--control-height);
   color: var(--text);
 }
 .toolbar .spacer {

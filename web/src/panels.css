@@ -810,7 +810,7 @@
 @media (max-width: 820px) {
   .inspector {
     position: absolute;
-    top: 56px;
+    top: var(--toolbar-height);
     right: 0;
     bottom: 36px;
     z-index: 4;
