@@ -96,6 +96,12 @@ export function WireOptions({ wire: w }: { wire: Wire }) {
                 ? tr('插件已旁通，侧链暂不生效')
                 : tr('侧链仅控制插件，不混入主路')}
           </small>
+          {isNative(p) && <small>{tr('请在插件窗口中确认已选择外部侧链输入。')}</small>}
+          {!!s.alignMain[p.id] && (
+            <small>
+              {tr('主路延迟')} {s.alignMain[p.id]} {tr('个采样以对齐侧链')}
+            </small>
+          )}
         </p>
       )}
       {a.kind === 'mixer' &&
@@ -147,9 +153,7 @@ function FormatPanel({ node: n }: { node: Track }) {
   const inputs = s.scene.wires.filter((w) => w.to === n.id && nodeOf(s.scene, w.from).rate !== n.rate)
   return (
     <section>
-      <h4>
-        {tr('音频格式')} <small>{tr('独立设置')}</small>
-      </h4>
+      <h4>{tr('音频格式')}</h4>
       <div className="setting">
         {tr('声道布局')}
         <div className="seg">
@@ -214,7 +218,7 @@ function RackPanel({ node: n }: { node: Track }) {
       {n.slots.map((p, i) => {
         const fault = s.faults[p.id] || localFault(p, n)
         const format = fault && !s.safe && previousFormat(n, p)
-        const wires = s.scene.wires.filter((w) => w.plugin === p.id)
+        const sidechainConnected = s.scene.wires.some((w) => w.plugin === p.id)
         return (
           <div key={p.id} className="inspect-plugin">
             <div className="flex">
@@ -272,38 +276,7 @@ function RackPanel({ node: n }: { node: Track }) {
                 </div>
               </div>
             )}
-            {p.buses.map((bus) => {
-              const links = wires.filter((w) => w.bus === bus.index)
-              return (
-                <div key={bus.index} className="notice aux-note">
-                  <b>
-                    {tr('侧链总线')} {bus.name} · {layoutText(bus.channels)}
-                  </b>
-                  {!links.length && <small>{tr('未连接 · 拖线到左侧琥珀色端口')}</small>}
-                  {!!links.length && isNative(p) && (
-                    <small>{tr('请在插件窗口中确认已选择外部侧链输入。')}</small>
-                  )}
-                  {!!links.length && !!s.alignMain[p.id] && (
-                    <small>
-                      {tr('主路延迟')} {s.alignMain[p.id]} {tr('个采样以对齐侧链')}
-                    </small>
-                  )}
-                  {links.map((w) => {
-                    const a = nodeOf(s.scene, w.from)
-                    return (
-                      <button key={w.id} onClick={(e) => menu({ kind: 'wire', id: w.id }, e.currentTarget)}>
-                        {nameOf(a)} · {tapName(a, w.tap)} ·{' '}
-                        {n.bypass || fault || p.bypass
-                          ? tr('已旁通')
-                          : w.tap === 'post' && a.mute
-                            ? tr('已静音')
-                            : tr('已连接')}
-                      </button>
-                    )
-                  })}
-                </div>
-              )
-            })}
+            {sidechainConnected && <small className="sidechain-status">{tr('侧链已连接')}</small>}
           </div>
         )
       })}
@@ -600,7 +573,7 @@ export function Inspector() {
         <i />
         <div>
           <strong>{n ? nameOf(n) : tr('连线取点')}</strong>
-          <small>{n ? type + tr(' · 已选中') : w?.plugin ? tr('插件侧链') : tr('主路信号')}</small>
+          <small>{n ? type : w?.plugin ? tr('插件侧链') : tr('主路信号')}</small>
         </div>
         {n && (
           <button className="icon" disabled={locked(s)} onClick={() => rename(n)} {...iconHint(tr('重命名'))}>

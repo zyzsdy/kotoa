@@ -265,6 +265,8 @@ test('direct wire from a mid-FX tap to a plugin aux port', async ({ page: p }) =
   await drag(p, node(p, 'voice').locator('[data-tap="after:gate"]'), node(p, 'music').locator('.aux'))
   await expect(p.locator('[data-wire]')).toHaveCount(13)
   await expect(p.locator('.inspector')).toContainText('侧链')
+  await node(p, 'music').locator('.node-name').click()
+  await expect(p.locator('.inspect-plugin .sidechain-status')).toHaveText(['侧链已连接'])
 })
 test('minimum window all cards reachable and no clipping of controls', async ({ page: p }) => {
   await p.setViewportSize({ width: 1024, height: 680 })

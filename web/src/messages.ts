@@ -515,7 +515,6 @@ export const messages: Record<string, [string, string]> = {
   '自动重采样 · ': ['Auto resampling · ', '自動変換 · '],
   断开此连线: ['Disconnect', '接続を解除'],
   音频格式: ['Audio format', '音声形式'],
-  独立设置: ['Per channel', '個別設定'],
   声道布局: ['Channels', 'チャンネル'],
   采样率: ['Sample rate', 'サンプルレート'],
   '自动跨速率转换 (SRC) 已启用': [
@@ -536,11 +535,7 @@ export const messages: Record<string, [string, string]> = {
   保持旁通: ['Keep bypassed', 'バイパスを維持'],
   替换插件: ['Replace plug-in', 'プラグインを交換'],
   缺失: ['Missing', '未検出'],
-  侧链总线: ['Sidechain bus', 'サイドチェインバス'],
-  '未连接 · 拖线到左侧琥珀色端口': [
-    'Drag a cable to the amber port on the left',
-    '左のオレンジ色の端子に接続してください',
-  ],
+  侧链已连接: ['Sidechain connected', 'サイドチェイン接続済み'],
   '请在插件窗口中确认已选择外部侧链输入。': [
     'Select external sidechain input in the plug-in editor.',
     'プラグイン側で外部サイドチェイン入力を選んでください。',
@@ -615,7 +610,6 @@ export const messages: Record<string, [string, string]> = {
   混音器: ['Mixer', 'ミキサー'],
   连线取点: ['Signal tap', '分岐点'],
   主路信号: ['Main signal', 'メイン信号'],
-  ' · 已选中': [' · Selected', ' · 選択中'],
   关闭检查器: ['Close inspector', 'インスペクターを閉じる'],
   节点延迟与状态: ['Latency & status', '遅延と状態'],
   插件处理延迟: ['Plug-in latency', 'プラグイン遅延'],

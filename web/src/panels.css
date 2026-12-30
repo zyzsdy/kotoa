@@ -223,6 +223,11 @@
 .inspect-plugin .aux-note {
   margin-top: 7px;
 }
+.inspect-plugin .sidechain-status {
+  margin: 3px 0 0 16px;
+  color: var(--side);
+  font-size: 10.5px;
+}
 .send-row:last-child {
   margin-bottom: 0;
 }
