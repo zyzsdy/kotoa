@@ -87,6 +87,67 @@ test('rejection rolls back both UI and saved data; asynchronous plugin faults su
   await expect(p.locator('[data-wire="voice-music"]')).toContainText('侧链暂停')
 })
 
+test('mixer scale marks line up with the bars on the canvas and live mixer', async ({ page: p }) => {
+  await p.setViewportSize({ width: 1016, height: 672 })
+  await p.evaluate(() => document.fonts.ready)
+  const check = async () => {
+    const meters = p.locator('.meter.scaled')
+    await expect(meters).toHaveCount(5)
+    for (const meter of await meters.all()) {
+      await expect(meter.locator('.meter-scale small')).toHaveText(['-6', '-12', '-24', '-48'])
+      const positions = await meter.evaluate((el) => {
+        const bar = el.querySelector('.meter-bar')!.getBoundingClientRect()
+        return Array.from(el.querySelectorAll('.meter-scale small'), (tick) => {
+          const r = tick.getBoundingClientRect()
+          return el.classList.contains('horizontal')
+            ? (r.left + r.width / 2 - bar.left) / bar.width
+            : (bar.bottom - r.top - r.height / 2) / bar.height
+        })
+      })
+      expect(positions.map((v) => Math.round(v * 100))).toEqual([90, 80, 60, 20])
+    }
+  }
+  await check()
+  await p.getByText('直播控台', { exact: true }).click()
+  await check()
+})
+
+test('clip lights follow the host latch and reset only the selected mixer', async ({ page: p }) => {
+  const music = node(p, 'music').locator('.meter')
+  const master = node(p, 'master').locator('.meter')
+  const levels = (peak: number, clipped: boolean) =>
+    reply(p, {
+      type: 'meters',
+      cpu: 0,
+      drops: 0,
+      levels: [
+        ['music', -24, peak, clipped, 0, -30, -30],
+        ['master', 1, -12, true, 0, -20, -20],
+      ],
+    })
+  const lamp = music.locator('.clip-light')
+  await expect(lamp).toBeVisible()
+  const off = await lamp.evaluate((el) => getComputedStyle(el).backgroundColor)
+  await levels(0, true)
+  await expect(lamp).not.toHaveCSS('background-color', off)
+  await levels(-12, true)
+  await expect(music).toHaveAccessibleName(/已削波/)
+  await expect(music.locator('.meter-bar').first()).toHaveCSS('--v', '60%')
+  await lamp.click()
+  expect(await p.evaluate(() => window.calls.at(-1))).toEqual({ type: 'clearClip', id: 'music' })
+  await levels(-12, false)
+  await expect(lamp).toHaveCSS('background-color', off)
+  await expect(master).toHaveClass(/clipped/)
+  await master.locator('.clip-light').click()
+  expect(await p.evaluate(() => window.calls.at(-1))).toEqual({ type: 'clearClip', id: 'master' })
+  await p.getByText('直播控台', { exact: true }).click()
+  const live = p.locator('.live-card').filter({ hasText: '音乐' }).locator('.meter')
+  await levels(0, true)
+  await expect(live).toHaveAccessibleName(/已削波/)
+  await live.press('Enter')
+  expect(await p.evaluate(() => window.calls.at(-1))).toEqual({ type: 'clearClip', id: 'music' })
+})
+
 test('physical cards follow the Windows format, preserve manual selection and never auto-resume', async ({
   page: p,
 }) => {
@@ -791,6 +852,9 @@ test('mini-bar reflects the host and forwards fine/coarse gain changes without a
   await expect(p.locator('.minibar')).toHaveClass(/row/)
   await expect(p.locator('.panic')).toBeInViewport({ ratio: 1 })
   await expect(p.locator('.panic')).toHaveText('恢复')
+  await reply(p, { type: 'meters', cpu: 0, drops: 0, levels: [['music', 0, -24, true, 0, -20, -30]] })
+  await first.locator('.clipped .clip-light').click()
+  expect(await p.evaluate(() => window.calls.at(-1))).toEqual({ type: 'clearClip', id: 'music' })
 })
 
 test('integrated caption and status, no mode switch, compact controls at minimum size', async ({

@@ -245,7 +245,7 @@ export function Mixer({ node: n, preview }: { node: Track; preview?: SlotPreview
                 <span>{n.bypass ? tr('混音器直通') : tr('输出增益')}</span>
                 <Gain node={n} />
               </div>
-              <Meter node={n} horizontal />
+              <Meter node={n} horizontal scale />
               <Fader node={n} horizontal />
             </div>
             <Mute node={n} small />
@@ -253,7 +253,7 @@ export function Mixer({ node: n, preview }: { node: Track; preview?: SlotPreview
         ) : (
           <>
             <Fader node={n} />
-            <Meter node={n} />
+            <Meter node={n} scale />
             <div className="primary-gain">
               <StereoControls node={n} />
               <Gain node={n} />

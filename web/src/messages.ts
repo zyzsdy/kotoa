@@ -141,6 +141,14 @@ export const messages: Record<string, [string, string]> = {
   取消固定: ['Unpin', '固定解除'],
   从直播控台取消固定: ['Unpin from live mixer', 'ライブ卓から外す'],
   ' 电平，点击清除削波': [' level, click to clear clipping', ' のレベル、クリックでクリップ表示を解除'],
+  ' 已削波，点击重置指示灯': [
+    ' clipped, click to reset the indicator',
+    ' でクリップが発生しました。クリックで表示をリセット',
+  ],
+  '已达到 0 dBFS · 点击重置削波指示灯': [
+    'Reached 0 dBFS · Click to reset the clip indicator',
+    '0 dBFS に到達 · クリックでクリップ表示をリセット',
+  ],
   '峰值保持 1.2 秒 · 点击清除削波': [
     'Peak hold 1.2 s · Click to clear clipping',
     'ピーク保持 1.2 秒 · クリックでクリップを解除',

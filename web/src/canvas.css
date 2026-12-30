@@ -887,8 +887,8 @@ button.mute.active:hover {
   border-color: var(--danger);
 }
 .compact .controls {
-  bottom: 14px;
-  height: 52px;
+  bottom: 11px;
+  height: 59px;
   gap: 6px;
   left: 9px;
   right: 12px;
@@ -904,8 +904,8 @@ button.mute.active:hover {
   flex-direction: column;
   flex: 1;
   background: var(--well);
-  gap: 4px;
-  padding: 5px 9px;
+  gap: 2px;
+  padding: 3px 7px;
   border-radius: 9px;
 }
 .bus-strip > div:first-child {
@@ -1003,11 +1003,13 @@ button.mute.active:hover {
 .meter,
 .meter:hover:not(:disabled),
 .meter:active:not(:disabled) {
+  background: #0b1114;
+}
+.meter {
   --dir: to top;
   display: flex;
   gap: 2px;
   position: relative;
-  background: #0b1114;
   border: 0;
   min-width: 17px;
   height: 100%;
@@ -1016,7 +1018,7 @@ button.mute.active:hover {
   align-items: stretch;
   cursor: default;
 }
-.meter > span {
+.meter-bar {
   flex: 1;
   min-width: 0;
   position: relative;
@@ -1061,19 +1063,94 @@ button.mute.active:hover {
   height: auto;
   width: 2px;
 }
-.meter.clipped::after {
+.meter.scaled {
+  --scale-offset: 14px;
+  width: 40px;
+  padding: 17px 3px 4px;
+  cursor: pointer;
+}
+.meter-scale {
+  position: relative;
+  flex: none;
+  width: calc(100% - var(--scale-offset));
+  font: 600 9px/1 var(--mono);
+}
+.meter-scale small {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  color: #c5d1e0;
+  font: inherit;
+}
+.meter-scale small::before {
+  content: '';
+  background: #9cb2c8;
+}
+.meter:not(.horizontal) .meter-scale small {
+  left: calc(-1 * var(--scale-offset));
+  right: 0;
+  gap: 3px;
+  transform: translateY(50%);
+}
+.meter:not(.horizontal) .meter-scale small::before {
+  flex: 1;
+  height: 1px;
+  opacity: 0.55;
+}
+.clip-light {
+  position: absolute;
+  inset: 3px 3px auto;
+  border-radius: 4px;
+  background: #313e4b;
+  color: #c2ccda;
+  font: 750 8px/11px var(--mono);
+  letter-spacing: 0.5px;
+}
+.meter:is(:hover, :focus-visible) .clip-light {
+  outline: 1px solid #c2ccda;
+}
+.clipped .clip-light {
+  color: white;
+  background: #e22e3e;
+  box-shadow:
+    inset 0 1px #ff8585,
+    0 0 6px #ff38479c;
+}
+.meter.horizontal.scaled {
+  flex-direction: column-reverse;
+  flex: none;
+  width: 100%;
+  height: 22px;
+  max-height: none;
+  padding: 2px 16px 2px 3px;
+}
+.horizontal .meter-scale {
+  width: auto;
+  height: 10px;
+}
+.horizontal .meter-scale small {
+  flex-direction: column-reverse;
+  gap: 1px;
+  transform: translateX(-50%);
+}
+.horizontal .meter-scale small::before {
+  width: 1px;
+  height: 4px;
+}
+.horizontal .clip-light {
+  inset: 50% 4px auto auto;
+  transform: translateY(-50%);
+  width: 8px;
+  height: 8px;
+}
+.meter.horizontal.clipped:not(:has(.clip-light))::after {
   content: '';
   position: absolute;
-  inset: 1px 2px auto;
-  height: 4px;
+  inset: 0 0 0 auto;
+  width: 6px;
   background: var(--danger);
   border-radius: 3px;
   box-shadow: 0 0 6px #ef444480;
-}
-.meter.horizontal.clipped::after {
-  inset: 0 0 0 auto;
-  width: 6px;
-  height: auto;
 }
 .empty-canvas,
 .empty-live {

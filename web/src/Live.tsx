@@ -81,7 +81,7 @@ function LiveCard({ n, destinations, children }: { n: Track; destinations: strin
       </button>
       <div className="live-fader">
         <Fader node={n} large />
-        <Meter node={n} wide />
+        <Meter node={n} scale />
       </div>
       <Gain node={n} />
       <Mute node={n} large />

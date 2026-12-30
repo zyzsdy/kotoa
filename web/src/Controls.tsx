@@ -1,6 +1,6 @@
 import { tr, hostText } from './i18n'
 import { iconHint } from './Tooltip'
-import { useEffect, useRef, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import {
   AudioLines,
   ChevronDown,
@@ -119,13 +119,14 @@ export function Pin({ node: n, full = false }: { node: Track; full?: boolean }) 
 }
 
 const pct = (v: number) => Math.min(100, Math.max(0, ((v + 60) * 100) / 60))
+const meterTicks = [-6, -12, -24, -48]
 
 // Keep the pre-routing inputs visible even when a channel is being copied.
 // The card meter continues to show the resulting signal sent downstream.
 export function InputPeaks({ node }: { node: Track }) {
   const rows = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    const bars = Array.from(rows.current!.querySelectorAll<HTMLElement>('.meter > span'))
+    const bars = rows.current!.querySelectorAll<HTMLElement>('.meter-bar')
     const labels = Array.from(rows.current!.querySelectorAll('.input-side code'))
     const peak = [-120, -120],
       hold = [0, 0]
@@ -154,7 +155,7 @@ export function InputPeaks({ node }: { node: Track }) {
         <div className="input-side" key={side}>
           <b>{side}</b>
           <div className="meter horizontal">
-            <span>
+            <span className="meter-bar">
               <i />
               <b />
             </span>
@@ -169,28 +170,33 @@ export function InputPeaks({ node }: { node: Track }) {
 export function Meter({
   node,
   horizontal = false,
-  wide = false,
+  scale = false,
   split = false,
 }: {
   node: Track
   horizontal?: boolean
-  wide?: boolean
+  scale?: boolean
   split?: boolean
 }) {
   const el = useRef<HTMLButtonElement>(null)
+  const [clipped, setClipped] = useState(false)
   const count = horizontal ? (split ? 2 : 1) : node.bypass || node.pan ? 2 : node.channels
   useEffect(() => {
-    const host = el.current!
-    const bars = Array.from(host.children) as HTMLElement[]
+    const bars = el.current!.querySelectorAll<HTMLElement>('.meter-bar')
     const peak = [-120, -120],
       hold = [0, 0],
       current = [-120, -120]
     let last = performance.now()
+    let clip: boolean | undefined
     return subscribeMeters(node.id, (frame) => {
       const now = performance.now(),
         delta = Math.min(200, now - last) / 1000
       last = now
-      host.classList.toggle('clipped', frame[3])
+      // The engine latches even single-sample clips until it receives clearClip.
+      if (clip !== frame[3]) {
+        clip = frame[3]
+        setClipped(clip)
+      }
       for (let i = 0; i < bars.length; i++) {
         const level = count === 1 ? Math.max(frame[1], frame[2]) : i === 0 ? frame[1] : frame[2]
         current[i] = Math.max(level, current[i] - delta * 62)
@@ -206,22 +212,43 @@ export function Meter({
   }, [node.id, count, horizontal])
   return (
     <button
-      className={
-        'meter ' + (horizontal ? 'horizontal ' : '') + (split ? 'split ' : '') + (wide ? 'wide' : '')
-      }
+      className={[
+        'meter',
+        horizontal && 'horizontal',
+        split && 'split',
+        scale && 'scaled',
+        clipped && 'clipped',
+      ]
+        .filter(Boolean)
+        .join(' ')}
       ref={el}
-      aria-label={nameOf(node) + tr(' 电平，点击清除削波')}
+      aria-label={nameOf(node) + (clipped ? tr(' 已削波，点击重置指示灯') : tr(' 电平，点击清除削波'))}
       data-hint={
-        (split ? tr('上方为左声道，下方为右声道') + '\n' : '') + tr('峰值保持 1.2 秒 · 点击清除削波')
+        (split ? tr('上方为左声道，下方为右声道') + '\n' : '') +
+        (clipped ? tr('已达到 0 dBFS · 点击重置削波指示灯') : tr('峰值保持 1.2 秒 · 点击清除削波'))
       }
       onClick={() => send('clearClip', { id: node.id })}
     >
       {Array.from({ length: count }, (_, i) => (
-        <span key={i}>
+        <span className="meter-bar" key={i}>
           <i />
           <b />
         </span>
       ))}
+      {scale && (
+        <span className="meter-scale" aria-hidden="true">
+          {meterTicks.map((db) => (
+            <small key={db} style={{ [horizontal ? 'left' : 'bottom']: pct(db) + '%' }}>
+              {db}
+            </small>
+          ))}
+        </span>
+      )}
+      {node.kind === 'mixer' && (
+        <span className="clip-light" aria-hidden="true">
+          {!horizontal && 'CLIP'}
+        </span>
+      )}
     </button>
   )
 }

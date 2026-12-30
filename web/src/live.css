@@ -140,11 +140,20 @@ button.live-grip {
   height: 24px;
   border-radius: 7px;
 }
-.live-fader .meter {
-  width: 24px;
-  padding: 5px 4px;
+.live-fader .meter.scaled {
+  --scale-offset: 17px;
+  width: 48px;
+  padding: 20px 4px 5px;
   height: auto;
   border-radius: 9px;
+}
+.live-fader .meter-scale {
+  font-size: 10px;
+}
+.live-fader .clip-light {
+  inset: 4px 4px auto;
+  font-size: 9px;
+  line-height: 13px;
 }
 .live-card .mute {
   height: 62px;
@@ -160,7 +169,8 @@ button.live-grip {
 .live-card.muted {
   border-color: light-dark(#d98995, #85404b);
 }
-.live-card.muted .live-fader,
+.live-card.muted .fader,
+.live-card.muted .meter-bar,
 .live-card.muted .db {
   opacity: 0.56;
   filter: saturate(0.3);
@@ -305,6 +315,13 @@ button.live-grip {
 .mini-track .meter {
   flex: none;
   height: 5px;
+  padding: 0 8px 0 0;
+  cursor: pointer;
+}
+.mini-track .clip-light {
+  width: 5px;
+  height: 5px;
+  right: 0;
 }
 .mini-track .mute {
   height: 28px;
