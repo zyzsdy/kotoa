@@ -1,5 +1,6 @@
 import { tr, hostText } from './i18n'
 import { iconHint } from './Tooltip'
+import { AsioSetup } from './Asio'
 import { modeDescription } from './builtins'
 import {
   ArrowRight,
@@ -21,6 +22,8 @@ import {
   isNative,
   isVirtual,
   isObs,
+  isAsio,
+  asioDriver,
   isPhysical,
   isProcess,
   rebind,
@@ -377,7 +380,7 @@ function HardwareFormat({ node: n, device }: { node: Track; device?: Device }) {
   return (
     <section className="hardware-format">
       <h4>
-        {tr('设备格式')} <small>{tr('Windows 共享模式')}</small>
+        {tr('设备格式')} <small>{isAsio(n.device) ? 'ASIO' : tr('Windows 共享模式')}</small>
       </h4>
       <div className="well">
         <div className="setting">
@@ -388,7 +391,7 @@ function HardwareFormat({ node: n, device }: { node: Track; device?: Device }) {
           {tr('声道布局')}
           <code>{description}</code>
         </div>
-        {d?.active && d.streamRate && d.streamChannels && (
+        {!isAsio(n.device) && d?.active && d.streamRate && d.streamChannels && (
           <div className="setting">
             {tr('应用音频流')}
             <code>
@@ -398,6 +401,7 @@ function HardwareFormat({ node: n, device }: { node: Track; device?: Device }) {
         )}
         {n.kind === 'source' && d?.active && d.streamChannels === 2 && <InputPeaks key={n.device} node={n} />}
       </div>
+      {isAsio(n.device) && <AsioSetup id={asioDriver(n.device)} />}
       <DeviceChannels node={n} device={d} />
       <small>
         {n.channelMode === 'auto'
@@ -426,8 +430,11 @@ function Hardware({ node: n }: { node: Track }) {
     { label: tr('应用进程'), list: devices.filter((item) => isProcess(item.id)) },
     {
       label: tr('物理设备与 WASAPI'),
-      list: devices.filter((item) => !isVirtual(item.id) && !isObs(item.id) && !isProcess(item.id)),
+      list: devices.filter(
+        (item) => !isVirtual(item.id) && !isObs(item.id) && !isProcess(item.id) && !isAsio(item.id),
+      ),
     },
+    { label: 'ASIO', list: devices.filter((item) => isAsio(item.id) && item.name) },
     { label: tr('OBS 音频源'), list: devices.filter((item) => isObs(item.id)) },
     { label: tr('虚拟声卡'), list: devices.filter((item) => isVirtual(item.id)) },
   ]
@@ -445,10 +452,10 @@ function Hardware({ node: n }: { node: Track }) {
               if (dev) bind(dev)
             }}
           >
-            {!d && (
+            {!d?.name && (
               <option value={n.device}>
                 {n.deviceName
-                  ? n.deviceName + tr('（离线）')
+                  ? n.deviceName + (status === 'offline' ? tr('（离线）') : '')
                   : isProcess(n.device)
                     ? tr('选择应用进程')
                     : tr('选择设备')}
@@ -499,9 +506,11 @@ function Hardware({ node: n }: { node: Track }) {
           {n.id === 'phones' && (
             <small>{tr('如果应用已从同一耳机播放，可以让此路保持未绑定，避免重音。')}</small>
           )}
-          {(isVirtual(n.device) || isObs(n.device)) && (
+          {(isVirtual(n.device) ||
+            isObs(n.device) ||
+            (isPhysical(n.device) && s.asio.drivers.length > 0)) && (
             <button className="full" onClick={(e) => menu({ kind: 'connections' }, e.currentTarget)}>
-              {tr('音频连接与安装说明')}
+              {isPhysical(n.device) ? tr('ASIO 低延迟设备') : tr('音频连接与安装说明')}
             </button>
           )}
           <small>

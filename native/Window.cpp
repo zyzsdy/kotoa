@@ -477,7 +477,9 @@ struct Desktop {
                                   {"error", Text::fromUTF8("无法打开资源，请查看完整桌面包中的安装说明")}}));
             return;
         }
-        if (smoke && (action == "resume" || action == "scan")) return;
+        if (smoke && (action == "resume" || action == "resumeAsio" || action == "scan" ||
+                      action == "inspectAsio" || action == "asioPanel"))
+            return;
         session->command(msg);
         if (barVisible && session->pins() != pinCount) snapBar();
     }

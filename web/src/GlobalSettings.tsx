@@ -255,7 +255,7 @@ function About() {
                   kind: 'confirm',
                   title: tr('开源致谢'),
                   body: tr(
-                    '感谢 JUCE、FST、React、Vite、TypeScript、Lucide、Plus Jakarta Sans、JetBrains Mono、OBS Studio 和 VST3 SDK 等开源项目。',
+                    '感谢 JUCE、FST、React、Vite、TypeScript、Lucide、Plus Jakarta Sans、JetBrains Mono、OBS Studio、ASIO SDK 和 VST3 SDK 等开源项目。',
                   ),
                   button: tr('查看完整声明'),
                   run: () => send('openResource', { id: 'credits' }),

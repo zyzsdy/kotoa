@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "Session.h"
 #include "Timing.h"
-#include <chrono>
 #include <xmmintrin.h>
 
 namespace kotoa {
@@ -33,7 +32,7 @@ void readControls(const Value& node, Node& n) {
         if (!mode.isString()) throw GraphError("设备声道模式无效", {n.id});
         if (mode == "auto") return;
         if (!n.device.starts_with("capture:") && !n.device.starts_with("render:") &&
-            n.device != "unbound:input" && n.device != "unbound:output")
+            !n.device.starts_with("asio:") && n.device != "unbound:input" && n.device != "unbound:output")
             throw GraphError("设备声道模式无效", {n.id});
         if (mode == "sum")
             n.channelMode = ChannelMode::sum;
@@ -104,8 +103,8 @@ Graph parseScene(const Value& scene) {
 
 Session::Session(File root, Send send, bool safeMode, bool connect, DeviceAccess io)
     : post(std::move(send)), connectionFile(root.getChildFile("connections.json")),
-      autoConnect(connect && !safeMode), plugins(root, post, safeMode), devices(engine.panic, std::move(io)),
-      audio([this](std::stop_token stop) { process(stop); }) {}
+      autoConnect(connect && !safeMode), plugins(root, post, safeMode),
+      devices(engine.panic, std::move(io), &clock), audio([this](std::stop_token stop) { process(stop); }) {}
 Value Session::connectionState(bool panic) const {
     if (!autoConnect || !plan) return {};
     auto state = devices.startupState();
@@ -143,7 +142,6 @@ Session::~Session() {
 }
 
 void Session::process(std::stop_token stop) {
-    using Clock = std::chrono::steady_clock;
     _mm_setcsr(_mm_getcsr() | 0x8040);
     AudioPriority priority;
     PeriodicClock timer;
@@ -151,20 +149,12 @@ void Session::process(std::stop_token stop) {
         clockFailed = true;
         return;
     }
-    auto lastTime = Clock::now();
-    float average = 0;
     while (!stop.stop_requested()) {
         if (!timer.wait()) {
             clockFailed = true;
             return;
         }
-        const auto begin = Clock::now();
-        if (begin - lastTime > std::chrono::milliseconds(9)) ++late;
-        lastTime = begin;
-        engine.process(transport::quantum);
-        const float duration = std::chrono::duration<float, std::milli>(Clock::now() - begin).count();
-        average += .05f * (duration * 20.f - average);
-        cpu = average;
+        clock.tick(transport::quantum);
     }
 }
 
@@ -221,6 +211,15 @@ void Session::setVst2Enabled(bool enabled) {
 
 void Session::sync(const Value& scene, bool force, int tx, const Id& copyFrom) {
     const auto graph = parseScene(scene);
+    const auto& buffer = scene["asioBuffer"];
+    if (scene.hasProperty("asioBuffer") && (!buffer.isInt() || int(buffer) < 0 || int(buffer) > 2048))
+        throw GraphError("ASIO 缓冲范围无效");
+    const auto& rate = scene["asioRate"];
+    if (scene.hasProperty("asioRate") &&
+        (!rate.isInt() || (int(rate) && std::find(std::begin(asioRates), std::end(asioRates), int(rate)) ==
+                                            std::end(asioRates))))
+        throw GraphError("ASIO 采样率无效");
+    const AsioConfig config{int(buffer), int(rate)};
     auto mode = Backend::native; // 0.1 scenes referenced the unsigned driver directly.
     if (scene["backend"] == "cable")
         mode = Backend::cable;
@@ -238,7 +237,7 @@ void Session::sync(const Value& scene, bool force, int tx, const Id& copyFrom) {
     const bool starting = !plan;
     const bool switching = sceneId != id;
     const bool sameGraph = plan && plan->structurallyEqual(graph);
-    if (!force && !switching && sameGraph && mode == devices.backend) {
+    if (!force && !switching && sameGraph && mode == devices.backend && config == devices.asioConfig) {
         plan->setControls(graph);
     } else {
         if (!starting && !switching && (force || !sameGraph) && !plugins.save(plan.get(), id))
@@ -267,7 +266,7 @@ void Session::sync(const Value& scene, bool force, int tx, const Id& copyFrom) {
                 throw;
             }
             if (!autoConnect && switching && devices.live) devices.stopAll();
-            devices.activate(graph, mode, autoConnect ? id : Id{});
+            devices.activate(graph, mode, autoConnect ? id : Id{}, config);
             if (starting && autoConnect && connectionFile.existsAsFile()) {
                 const auto previous = juce::JSON::parse(connectionFile);
                 if (bool(previous["panic"])) {
@@ -362,6 +361,9 @@ void Session::command(const Value& msg) {
             plugins.catalog();
         } else if (action == "refresh") {
             post(devices.status());
+        } else if (action == "inspectAsio" || action == "asioPanel") {
+            devices.inspectAsio(id, action == "asioPanel");
+            post(devices.status());
         } else if (action == "prepareScene") {
             const auto& scene = msg["scene"];
             const auto key = str(scene["id"]);
@@ -391,13 +393,27 @@ void Session::command(const Value& msg) {
             plugins.scan();
         } else if (action == "rebuild" && plan) {
             sync(last, true, 0);
-        } else if (action == "resume") {
+        } else if (action == "resume" || action == "resumeAsio") {
             if (clockStopped) throw GraphError("音频时钟已停止，请重启应用");
-            devices.resume(id);
+            if (action == "resumeAsio") {
+                const auto& list = items(msg["ids"], 256);
+                if (list.isEmpty() || str(msg["sceneId"]) != sceneId) throw GraphError("设备尚未绑定");
+                std::vector<Id> group;
+                for (const auto& device : list) {
+                    if (!device.isString()) throw GraphError("ASIO 驱动标识无效");
+                    group.push_back(str(device));
+                }
+                devices.resumeAsio(group);
+            } else {
+                devices.resume(id);
+            }
             if (plan) plan->attachPorts();
             post(devices.status());
         } else if (action == "hold") {
             devices.hold(id);
+            post(devices.status());
+        } else if (action == "holdAsio") {
+            devices.holdAsio();
             post(devices.status());
         } else if (action == "editor" && plan) {
             plugins.open(id, *plan);
@@ -445,19 +461,20 @@ void Session::meters() {
             values.append(m.clip.load());
             values.append(m.reduction.load());
             for (auto& rms : m.rms) values.append(decibels(rms.load()));
-            if (n.device.starts_with("capture:"))
+            if (n.device.starts_with("capture:") || n.device.starts_with("asio:in:"))
                 for (auto& peak : m.inputPeak) values.append(decibels(peak.exchange(0.f)));
             levels.append(values);
         }
     post(object({{"type", "meters"},
                  {"levels", levels},
-                 {"cpu", cpu.load()},
-                 {"late", int(late.load())},
-                 {"drops", int(late.load() + devices.errors())}}));
+                 {"cpu", clock.cpu.load()},
+                 {"late", int(clock.late.load())},
+                 {"drops", int(clock.late.load() + devices.errors())}}));
 }
 void Session::tick() {
     engine.collect();
     if (!subscribed) return;
+    if (devices.pollAsio()) post(devices.status());
     if (clockFailed.exchange(false)) {
         clockStopped = true;
         suspend(Text::fromUTF8("音频时钟已停止，请重启应用"));

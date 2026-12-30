@@ -12,6 +12,26 @@ export type MeterFrame = [
   inputR?: number,
 ]
 export type SkippedModule = { path: string; reason: string }
+export type AsioState = {
+  drivers: {
+    id: string
+    name: string
+    rate?: number
+    rates?: number[]
+    preferred?: number
+    buffers?: number[]
+  }[]
+  driver?: string
+  busy?: boolean
+  frames?: number
+  rate?: number
+  inputSrcMs?: number
+  outputSrcMs?: number
+  inputLatency?: number
+  outputLatency?: number
+  xruns?: number
+  error?: string
+}
 export type HostMessage =
   | { type: 'meters'; levels: MeterFrame[]; cpu: number; drops: number; late?: number }
   | { type: 'pluginProgress'; scanning: string }
@@ -29,6 +49,7 @@ export type HostMessage =
   | {
       type: 'devices'
       devices: Device[]
+      asio?: AsioState
       driver: boolean
       cable?: boolean
       banana?: boolean

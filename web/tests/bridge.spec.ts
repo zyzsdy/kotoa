@@ -1031,3 +1031,200 @@ test('system language comes from Windows and the fallback directory can be reset
     storage: {},
   })
 })
+
+const asioDriver = {
+  id: '{00000000-1234-1234-1234-123456789ABC}',
+  name: 'Studio Audio Interface 16x16 USB ASIO',
+  rate: 96000,
+  rates: [44100, 48000, 96000],
+  preferred: 512,
+  buffers: Array.from({ length: 249 }, (_, i) => 64 + i * 8),
+}
+const asioIn: Device = {
+  id: 'asio:in:' + asioDriver.id + ':2:4c:52',
+  name: '3/4 Mic L / Mic R · ' + asioDriver.name,
+  kind: 'source',
+  channels: 2,
+  state: 'guarded',
+}
+const asioOut: Device = {
+  id: 'asio:out:' + asioDriver.id + ':0:6f7574',
+  name: '1 Monitor · ' + asioDriver.name,
+  kind: 'destination',
+  channels: 1,
+  state: 'guarded',
+}
+const asioActive = {
+  drivers: [asioDriver],
+  driver: asioDriver.id,
+  frames: 128,
+  rate: 48000,
+  inputLatency: 192,
+  outputLatency: 288,
+  xruns: 2,
+}
+
+test('ASIO discovery, buffer selection, binding, start and diagnostics stay independent of virtual routing', async ({
+  page: p,
+}) => {
+  await reply(p, {
+    type: 'devices',
+    driver: false,
+    devices: [phones, virtual],
+    asio: { drivers: [{ id: asioDriver.id, name: asioDriver.name }] },
+  })
+  await p.getByRole('button', { name: '添加节点', exact: true }).click()
+  const add = p.locator('.popover.add')
+  await add.getByRole('button', { name: 'ASIO', exact: true }).click()
+  expect(await p.evaluate(() => window.calls.map((c) => c.type))).toEqual(['ready', 'sync'])
+  await add.getByText('驱动面板').click()
+  expect(await p.evaluate(() => window.calls.at(-1))).toMatchObject({ type: 'asioPanel', id: asioDriver.id })
+  await add.getByText('读取通道').click()
+  expect(await p.evaluate(() => window.calls.at(-1))).toMatchObject({
+    type: 'inspectAsio',
+    id: asioDriver.id,
+  })
+  await reply(p, {
+    type: 'devices',
+    driver: false,
+    devices: [phones, virtual, asioIn, asioOut],
+    asio: { drivers: [asioDriver], driver: asioDriver.id },
+  })
+  await expect(add).not.toContainText(phones.name)
+  await expect(add.locator('.asio-rate select')).toHaveValue('0')
+  await expect(add.locator('.asio-buffer optgroup').first().locator('option[value="128"]')).toHaveCount(1)
+  await expect(add.locator('.asio-buffer optgroup').last().locator('option[value="152"]')).toHaveCount(1)
+  await expect(add.locator('.asio-buffer option[value="128"]')).toContainText('1.33 ms')
+  await add.locator('.asio-rate select').selectOption('48000')
+  await expect(add.locator('.asio-buffer option[value="128"]')).toContainText('2.67 ms')
+  await add.locator('.asio-buffer select').selectOption('128')
+  await add.getByText(asioIn.name, { exact: true }).click()
+  await expect(p.locator('.node.source')).toHaveCount(4)
+  const scene = await p.evaluate(() => window.calls.filter((c) => c.type === 'sync').at(-1)!.scene)
+  expect(scene.asioBuffer).toBe(128)
+  expect(scene.asioRate).toBe(48000)
+  expect(scene.backend).toBe('cable')
+  const input = node(p, scene.nodes.at(-1)!.id)
+  await expect(input).toContainText('ASIO · 3/4')
+  await expect(input).not.toContainText('WASAPI')
+  await expect(input.locator('.channel-picker')).toContainText('2ch')
+  await node(p, 'phones').locator('.node-name').click()
+  await p.locator('.inspector select').first().selectOption(asioOut.id)
+  await expect(node(p, 'phones')).toContainText('ASIO · 1 Monitor')
+  await expect(p.locator('.inspector')).not.toContainText('Windows 共享模式')
+  const together = p.locator('.inspector').getByRole('button', { name: '同时连接 2 路' })
+  await together.click()
+  const confirmation = p.getByRole('dialog')
+  await expect(confirmation).toContainText(asioIn.name)
+  await expect(confirmation).toContainText(asioOut.name)
+  await confirmation.getByText('取消', { exact: true }).click()
+  expect(await p.evaluate(() => window.calls.some((a) => a.type === 'resumeAsio'))).toBe(false)
+  await together.click()
+  await confirmation.getByText('确认连接', { exact: true }).click()
+  expect(await p.evaluate(() => window.calls.at(-1))).toEqual({
+    type: 'resumeAsio',
+    sceneId: scene.id,
+    ids: [asioIn.id, asioOut.id],
+  })
+  expect(await p.evaluate(() => window.calls.some((a) => a.type === 'resume'))).toBe(false)
+  await input.locator('.resume').click()
+  expect(await p.evaluate(() => window.calls.at(-1))).toMatchObject({ type: 'resume', id: asioIn.id })
+  await reply(p, {
+    type: 'devices',
+    driver: false,
+    devices: [{ ...asioIn, active: true, state: 'online', sampleRate: 48000, streamChannels: 2 }, asioOut],
+    asio: asioActive,
+  })
+  await expect(p.locator('footer .health')).toContainText('ASIO · 48 kHz')
+  await p.locator('footer .health').click()
+  const health = p.locator('.popover.health')
+  await expect(health).toContainText('主时钟 · ASIO')
+  await expect(health).toContainText('128 帧 · 2.67 ms')
+  await expect(health).toContainText('4.00 ms / 6.00 ms')
+  await health.getByRole('button', { name: '停止全部 ASIO 通道' }).click()
+  expect(await p.evaluate(() => window.calls.at(-1))).toEqual({ type: 'holdAsio' })
+  await p.keyboard.press('Escape')
+  await input.locator('.node-name').click()
+  await expect(p.locator('.inspector .asio-setup').getByText('驱动面板')).toBeDisabled()
+  await p.locator('.inspector').getByText('停止采集', { exact: true }).click()
+  expect(await p.evaluate(() => window.calls.at(-1))).toMatchObject({ type: 'hold', id: asioIn.id })
+  await reply(p, {
+    type: 'devices',
+    driver: false,
+    devices: [asioIn, asioOut],
+    asio: {
+      drivers: [asioDriver],
+      driver: asioDriver.id,
+      error: 'ASIO 无法切换到指定采样率，请检查硬件时钟 · -995',
+    },
+  })
+  await expect(p.locator('.inspector [role=alert]')).toContainText('硬件时钟 · -995')
+  await expect(p.locator('footer .health')).toHaveClass(/warn/)
+  await expect(input.locator('.resume')).toBeVisible()
+})
+
+test('ASIO setup and driver latency fit both themes and three languages at minimum size', async ({
+  page: p,
+}) => {
+  test.setTimeout(45000)
+  await p.setViewportSize({ width: 1016, height: 672 })
+  const devices: Device[] = [
+    asioIn,
+    asioOut,
+    ...Array.from({ length: 16 }, (_, i) => ({
+      ...asioIn,
+      channels: 1,
+      id: 'asio:in:' + asioDriver.id + ':' + i + ':41',
+      name: i + 1 + ' Mic ' + (i + 1) + ' · ' + asioDriver.name,
+    })),
+  ]
+  const ready = { drivers: [asioDriver], driver: asioDriver.id }
+  await reply(p, { type: 'devices', driver: false, devices, asio: ready })
+  await node(p, 'usb').locator('.node-name').click()
+  await p.locator('.inspector select').first().selectOption(asioIn.id)
+  const check = async (selector: string) => {
+    const overflow = await p
+      .locator(selector)
+      .evaluateAll((els) =>
+        els
+          .filter((el) => el.scrollWidth > el.clientWidth + 1)
+          .map((el) => [el.className, el.textContent?.slice(0, 28)]),
+      )
+    expect.soft(overflow).toEqual([])
+  }
+  for (const scheme of ['light', 'dark'] as const) {
+    await p.emulateMedia({ colorScheme: scheme })
+    for (const lang of ['zh', 'en', 'ja']) {
+      await p.locator('.global-trigger').click()
+      await p.locator('.preferences select').selectOption(lang)
+      await p.locator('.close-settings').click()
+      await p.locator('.tools .primary').first().click()
+      const add = p.locator('.popover.add')
+      await add.getByRole('button', { name: 'ASIO', exact: true }).click()
+      await expect(add).toBeInViewport({ ratio: 0.999 })
+      await expect(add.locator('.asio-buffer select')).toHaveValue('0')
+      await check(
+        '.asio-setup, .asio-setup button, .device-tabs, .device-tabs button, .asio-filters, .popover.add',
+      )
+      await add.locator('.asio-filters select').first().selectOption('destination')
+      await expect(add.getByText(asioOut.name, { exact: true })).toBeVisible()
+      await expect(add.getByText(asioIn.name, { exact: true })).toHaveCount(0)
+      await add.locator('.asio-filters select').first().selectOption('source')
+      await add.locator('.asio-filters select').last().selectOption('2')
+      await expect(add.locator('.menu-row:not(.emphasize)')).toHaveCount(1)
+      await expect(add.getByText(asioIn.name, { exact: true })).toBeVisible()
+      if (process.env.KOTOA_ASIO_PREVIEW)
+        await p.screenshot({
+          path: '../build/asio/' + scheme + '-' + lang + '-add.png',
+          animations: 'disabled',
+        })
+      await p.keyboard.press('Escape')
+      await reply(p, { type: 'devices', driver: false, devices, asio: asioActive })
+      await p.locator('footer .health').click()
+      await expect(p.locator('.popover.health .asio-stats')).toContainText('4.00 ms')
+      await check('.asio-stats, .asio-stats .setting, .popover.health, .inspector, footer, footer .health')
+      await p.keyboard.press('Escape')
+      await reply(p, { type: 'devices', driver: false, devices, asio: ready })
+    }
+  }
+})

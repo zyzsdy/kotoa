@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react'
 import { native, send } from './bridge'
+import { AsioSetup, AsioStats, useAsioChoice } from './Asio'
 import { channelModes, modeDescription, modeName } from './builtins'
 import { EffectPicker } from './EffectPicker'
 import { EffectSettings } from './EffectSettings'
@@ -31,6 +32,8 @@ import {
   isVirtual,
   isProcess,
   isObs,
+  asioDriver,
+  isAsio,
   backendNames,
   layoutText,
   nodeOf,
@@ -62,11 +65,25 @@ import {
 
 function AddMenu() {
   const s = useStudio()
-  const [tab, setTab] = useState<'virtual' | 'physical' | 'process'>('physical')
+  const [tab, setTab] = useState<'virtual' | 'physical' | 'process' | 'asio'>('physical')
+  const asio = useAsioChoice()
   const [filter, setFilter] = useState('')
+  const [direction, setDirection] = useState('')
+  const [width, setWidth] = useState(0)
+  const manyChannels =
+    tab === 'asio' &&
+    s.devices.filter((d) => isAsio(d.id) && asioDriver(d.id) === asio.id && d.name).length > 6
   const devices = s.devices.filter(
     (d) =>
-      (isObs(d.id) || isVirtual(d.id) ? 'virtual' : isProcess(d.id) ? 'process' : 'physical') === tab &&
+      (isObs(d.id) || isVirtual(d.id)
+        ? 'virtual'
+        : isProcess(d.id)
+          ? 'process'
+          : isAsio(d.id)
+            ? 'asio'
+            : 'physical') === tab &&
+      (tab !== 'asio' || (asioDriver(d.id) === asio.id && d.name)) &&
+      (!manyChannels || ((!direction || direction === d.kind) && (!width || width === d.channels))) &&
       (d.name + ' ' + (d.pid ?? '')).toLowerCase().includes(filter.toLowerCase()),
   )
   return (
@@ -76,8 +93,8 @@ function AddMenu() {
         {tr('新建混音器')}
         <Plus />
       </button>
-      <div className="seg fluid">
-        {(['physical', 'process', 'virtual'] as const).map((key, i) => (
+      <div className="seg fluid device-tabs">
+        {(['physical', 'asio', 'process', 'virtual'] as const).map((key, i) => (
           <button
             key={key}
             className={tab === key ? 'active' : ''}
@@ -86,15 +103,54 @@ function AddMenu() {
               setFilter('')
             }}
           >
-            {[tr('物理设备'), tr('应用进程'), tr('虚拟 / OBS')][i]}
+            {[tr('物理设备'), 'ASIO', tr('应用进程'), tr('虚拟 / OBS')][i]}
           </button>
         ))}
       </div>
-      {tab !== 'virtual' && (
+      {tab === 'asio' && (
+        <AsioSetup
+          id={asio.id}
+          choose={(id) => {
+            asio.choose(id)
+            setFilter('')
+            setDirection('')
+            setWidth(0)
+          }}
+        />
+      )}
+      {manyChannels && (
+        <div className="asio-filters">
+          <select
+            aria-label={tr('通道方向')}
+            value={direction}
+            onChange={(e) => setDirection(e.target.value)}
+          >
+            <option value="">{tr('全部通道')}</option>
+            <option value="source">{tr('来源')}</option>
+            <option value="destination">{tr('目的地')}</option>
+          </select>
+          <select
+            aria-label={tr('声道布局')}
+            value={width}
+            onChange={(e) => setWidth(Number(e.target.value))}
+          >
+            <option value={0}>{tr('全部布局')}</option>
+            <option value={1}>{tr('单声道')}</option>
+            <option value={2}>{tr('立体声')}</option>
+          </select>
+        </div>
+      )}
+      {tab !== 'virtual' && (tab !== 'asio' || manyChannels) && (
         <label className="search">
           <Search size={15} />
           <input
-            placeholder={tab === 'process' ? tr('搜索应用名称或 PID') : tr('搜索 WASAPI 设备')}
+            placeholder={
+              tab === 'process'
+                ? tr('搜索应用名称或 PID')
+                : tab === 'asio'
+                  ? tr('搜索 ASIO 通道')
+                  : tr('搜索 WASAPI 设备')
+            }
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
           />
@@ -107,9 +163,9 @@ function AddMenu() {
             : tr('需要 Windows 版本 20348 或更高。')}
         </p>
       )}
-      {!devices.length && (
+      {!devices.length && (tab !== 'asio' || manyChannels) && (
         <p>
-          {filter
+          {filter || manyChannels
             ? tr('没有匹配项')
             : native
               ? tr('未发现可用来源，请先启动应用或检查连接。')
@@ -143,6 +199,7 @@ function AddMenu() {
                 >
                   <i className={'led ' + (d.state === 'online' ? '' : 'off')} />
                   <span>{d.name}</span>
+                  {tab === 'asio' && d.channels && <small>{d.channels}ch</small>}
                   {d.pid && <small>{d.playing ? tr('播放中') : 'PID ' + d.pid}</small>}
                   {count > 0 && (
                     <small>
@@ -333,7 +390,17 @@ function Health() {
             : tr('本页可以编辑和保存场景。请使用 Kotoa.exe 处理声音。')}
         </small>
       </div>
-      <h4>{tr('主时钟 · 内部 48 kHz')}</h4>
+      <h4>
+        {s.asio.frames && s.asio.rate
+          ? tr('主时钟 · ASIO {0} kHz', s.asio.rate / 1000)
+          : tr('主时钟 · 内部 48 kHz')}
+      </h4>
+      <AsioStats />
+      {s.asio.error && (
+        <div className="notice aux-note" role="alert">
+          {hostText(s.asio.error)}
+        </div>
+      )}
       <div className="setting">
         {tr('音频线程占用')}
         <code>{h.cpu.toFixed(1)}%</code>
@@ -382,7 +449,7 @@ function Health() {
         .filter((d) => s.scene.nodes.some((n) => n.device === d.id))
         .map((d) => (
           <div className="device-detail" key={d.id}>
-            <b>{d.name}</b>
+            <b>{d.name || s.scene.nodes.find((n) => n.device === d.id)?.deviceName}</b>
             <small>
               {hostText(d.detail || '') ||
                 (d.state === 'online'

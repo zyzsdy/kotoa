@@ -477,7 +477,8 @@ void Plan::render(std::uint64_t tick, int count, int progress, bool leaving, boo
         auto& b = s->main;
         if (n.kind == Kind::source && s->attached) {
             const auto& data = s->port->data;
-            if (n.device.starts_with("capture:")) s->controls.meter.measureInput(data, frames);
+            if (n.device.starts_with("capture:") || n.device.starts_with("asio:in:"))
+                s->controls.meter.measureInput(data, frames);
             for (int c = 0; c < 2; ++c) std::copy_n(data[c].data(), frames, b[c].data());
         }
         float gr = 0;

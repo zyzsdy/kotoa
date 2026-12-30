@@ -59,6 +59,8 @@ export type Wire = {
 export type Scene = {
   id: string
   backend: Backend
+  asioBuffer?: number // 0 or absent selects the driver's preferred size.
+  asioRate?: number // 0 or absent leaves the device clock alone.
   layoutVersion?: number
   preset?: boolean
   name: string
@@ -138,7 +140,20 @@ export function virtualDevices(backend: Backend): Device[] {
 export const isVirtual = (device: string) => /^(play|mic):[1-4]$/.test(device)
 export const isProcess = (id: string) => id.startsWith('process:') || id.startsWith('unbound:process:')
 export const isObs = (id: string) => /^obs:[1-4]$/.test(id)
-export const isPhysical = (id: string) => /^(capture:|render:|unbound:(input|output)$)/.test(id)
+export const isAsio = (id: string) => id.startsWith('asio:')
+export const asioDriver = (id: string) => (isAsio(id) ? id.split(':')[2] : undefined)
+export const isPhysical = (id: string) => /^(asio:|capture:|render:|unbound:(input|output)$)/.test(id)
+function validAsio(id: string, kind: Kind) {
+  const [, direction, driver, first, ...names] = id.split(':')
+  return (
+    direction === (kind === 'source' ? 'in' : 'out') &&
+    /^\{[\dA-F]{8}-(?:[\dA-F]{4}-){3}[\dA-F]{12}\}$/.test(driver) &&
+    /^(0|[1-9]\d{0,2})$/.test(first) &&
+    Number(first) + names.length <= 256 &&
+    (names.length === 1 || names.length === 2) &&
+    names.every((n) => /^(?:-|(?:[\da-f]{2}){1,32})$/.test(n))
+  )
+}
 export function rebind(scene: Scene, nodeId: string, d: Device) {
   const node = nodeOf(scene, nodeId)
   if (node.kind !== d.kind) throw Error(tr('设备方向不匹配'))
@@ -201,6 +216,7 @@ export function deviceLabel(n: Track, d?: Device) {
   if (isProcess(n.device)) return tr('进程捕获 · ') + (d?.name || n.deviceName || tr('待选择应用'))
   if (isObs(n.device)) return tr('OBS 音频源 · OBS ') + n.device.slice(-1)
   if (isVirtual(n.device)) return d?.name || tr('当前后端不提供此端点')
+  if (isAsio(n.device)) return 'ASIO · ' + (d?.name || n.deviceName || tr('待选择设备'))
   if (d?.name || n.deviceName) return 'WASAPI · ' + (d?.name || n.deviceName)
   return (n.kind === 'source' ? tr('物理输入') : tr('物理输出')) + ' · ' + tr('待选择设备')
 }
@@ -323,6 +339,16 @@ export function checkScene(scene: Scene) {
     throw Error(tr('场景数据不完整'))
   add(scene.id)
   if (!['cable', 'banana', 'native'].includes(scene.backend)) throw Error(tr('未知的虚拟音频后端'))
+  if (
+    scene.asioBuffer !== undefined &&
+    (!Number.isInteger(scene.asioBuffer) || scene.asioBuffer < 0 || scene.asioBuffer > 2048)
+  )
+    throw Error(tr('ASIO 缓冲范围无效'))
+  if (
+    scene.asioRate !== undefined &&
+    ![0, 44100, 48000, 88200, 96000, 176400, 192000].includes(scene.asioRate)
+  )
+    throw Error(tr('ASIO 采样率无效'))
   if (scene.nodes.length > 256 || scene.wires.length > 2048) throw Error(tr('场景超过容量上限'))
   for (const n of scene.nodes) {
     add(n.id)
@@ -354,9 +380,12 @@ export function checkScene(scene: Scene) {
       n.device.length > 2048 ||
       (n.deviceName !== undefined && typeof n.deviceName !== 'string') ||
       (n.returnDevice !== undefined && typeof n.returnDevice !== 'string') ||
-      (n.kind === 'source' &&
-        !/^(?:play:[1-4]|unbound:input|unbound:process:[12]|process:.+|capture:.+)$/.test(n.device)) ||
-      (n.kind === 'destination' && !/^(?:mic:[1-4]|obs:[1-4]|unbound:output|render:.+)$/.test(n.device)) ||
+      (isAsio(n.device)
+        ? n.kind === 'mixer' || !validAsio(n.device, n.kind)
+        : (n.kind === 'source' &&
+            !/^(?:play:[1-4]|unbound:input|unbound:process:[12]|process:.+|capture:.+)$/.test(n.device)) ||
+          (n.kind === 'destination' &&
+            !/^(?:mic:[1-4]|obs:[1-4]|unbound:output|render:.+)$/.test(n.device))) ||
       !n.name?.trim() ||
       (n.kind !== 'mixer' && (!n.device || n.rate !== 48000 || n.slots.length))
     ) {

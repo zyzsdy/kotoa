@@ -13,12 +13,14 @@ import {
   X,
 } from 'lucide-react'
 import { native, send } from './bridge'
+import { AsioSetup, useAsioChoice } from './Asio'
 import { nameOf, backendNames, isObs, isProcess, isVirtual, virtualDevices, type Backend } from './model'
 import { close, confirmAction, edit, locked, useStudio } from './studio'
 
 export function Connections() {
   const s = useStudio()
   const current = s.scene.backend
+  const asio = useAsioChoice()
   const installed = { cable: s.cable, banana: s.banana, native: s.driver }
   const capacities = { cable: tr('1 路麦克风'), banana: tr('2 入 / 2 出'), native: tr('4 入 / 4 出') }
   const obsBuses = s.devices.filter((d) => isObs(d.id) && d.listening)
@@ -80,6 +82,12 @@ export function Connections() {
               : tr('系统版本过低')}
         </code>
       </div>
+      <hr />
+      <h4>
+        <SlidersHorizontal size={14} />
+        {tr('ASIO 低延迟设备')}
+      </h4>
+      <AsioSetup {...asio} />
       <hr />
       <h4>
         <Monitor size={14} /> {tr('OBS 音频源')}{' '}

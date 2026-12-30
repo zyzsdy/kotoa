@@ -181,3 +181,34 @@ it('traces the dry signal through a bypassed strip, keeping post mute and raw ro
   expect(audible('obs')).not.toContain('player')
   expect(audible('phones')).toContain('player')
 })
+
+it('preserves ASIO channel identity, direction, channel mode and scene buffer', () => {
+  const scene = template()
+  const key = '{00000000-1234-1234-1234-123456789ABC}'
+  const mic = nodeOf(scene, 'usb')
+  mic.device = 'asio:in:' + key + ':2:4c:52'
+  mic.channelMode = 'right'
+  nodeOf(scene, 'phones').device = 'asio:out:' + key + ':0:41'
+  scene.asioBuffer = 64
+  scene.asioRate = 96000
+  expect(restore(scene).saved).toEqual(scene)
+  mic.device = 'asio:in:' + key + ':3:41'
+  expect(restore(scene).saved).toEqual(scene)
+  scene.asioRate = 96001
+  expect(() => checkScene(scene)).toThrow()
+  scene.asioRate = 0
+  for (const bad of [-1, 0.5, 4096]) {
+    scene.asioBuffer = bad
+    expect(() => checkScene(scene)).toThrow()
+  }
+  scene.asioBuffer = 0
+  for (const bad of [
+    'out:' + key + ':0:41',
+    'in:' + key + ':256:41',
+    'in:' + key + ':0:xx',
+    'in:fake:0:41',
+  ]) {
+    mic.device = 'asio:' + bad
+    expect(() => checkScene(scene)).toThrow()
+  }
+})

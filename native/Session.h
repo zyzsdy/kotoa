@@ -38,14 +38,13 @@ class Session {
     bool autoConnect;
     Plugins plugins;
     Engine engine;
+    RenderClock clock{engine};
     Devices devices;
     Racks racks{plugins};
     std::map<Id, Racks::Rack> scenes;
     std::shared_ptr<Plan> plan;
     Value last;
     Id sceneId;
-    std::atomic<float> cpu{};
-    std::atomic<unsigned> late{};
     std::atomic<bool> clockFailed{};
     bool clockStopped = false;
     bool latencyChanged = false;

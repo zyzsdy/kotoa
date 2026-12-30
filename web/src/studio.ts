@@ -1,5 +1,14 @@
 import { useSyncExternalStore } from 'react'
-import { dispatch, listen, mini, native, send, type HostMessage, type SkippedModule } from './bridge'
+import {
+  dispatch,
+  listen,
+  mini,
+  native,
+  send,
+  type AsioState,
+  type HostMessage,
+  type SkippedModule,
+} from './bridge'
 import { exportStorage, storageError } from './preferences'
 import { hostText, tr } from './i18n'
 import { arrange, freePlace, orderedMixers, snap } from './geometry'
@@ -56,6 +65,7 @@ type State = {
   toast?: { text: string; error?: boolean; undo?: boolean }
   bad: string[]
   devices: Device[]
+  asio: AsioState
   driver: boolean
   cable: boolean
   banana: boolean
@@ -107,6 +117,7 @@ let state: State = {
   panic: false,
   bad: [],
   devices: virtualDevices(scenes[0].backend),
+  asio: { drivers: [] },
   driver: false,
   cable: false,
   banana: false,
@@ -571,6 +582,7 @@ function receive(msg: HostMessage) {
     case 'devices':
       patch({
         devices: msg.devices,
+        asio: msg.asio ?? { drivers: [] },
         driver: msg.driver,
         cable: !!msg.cable,
         banana: !!msg.banana,

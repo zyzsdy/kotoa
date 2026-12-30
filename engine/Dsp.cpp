@@ -2,6 +2,7 @@
 #include "Dsp.h"
 #include <numbers>
 #include <numeric>
+#include <stdexcept>
 
 namespace kotoa {
 StereoMatrix StereoMatrix::channels(ChannelMode mode) noexcept {
@@ -63,11 +64,29 @@ Converter::Bank Converter::makeBank(int from, int to) {
 
 Converter::Converter(int source, int target) : from(source), to(target) {
     if (source == target) return;
-    static const Bank down = makeBank(48000, 44100), up = makeBank(44100, 48000);
-    bank = source > target ? &down : &up;
+    // All rate changes pass through the graph clock. Keep filter tables
+    // separate for both directions, including high-rate integer ratios.
+    static constexpr int rates[]{44100, 88200, 96000, 176400, 192000};
+    static const auto tables = [] {
+        std::array<std::array<Bank, 2>, std::size(rates)> result;
+        for (size_t i = 0; i < std::size(rates); ++i) {
+            result[i][0] = makeBank(rates[i], clockRate);
+            result[i][1] = makeBank(clockRate, rates[i]);
+        }
+        return result;
+    }();
+    for (size_t i = 0; i < std::size(rates); ++i) {
+        if (source == rates[i] && target == clockRate) bank = &tables[i][0];
+        if (target == rates[i] && source == clockRate) bank = &tables[i][1];
+    }
+    if (!bank) throw std::invalid_argument("Unsupported sample rate conversion");
 }
 
 void Converter::add(const Block& in, int n, Block& out, int m, int channels, std::uint64_t tick) noexcept {
+    addAt(in, n, out, m, channels, frameAt(tick, from), frameAt(tick, to));
+}
+void Converter::addAt(const Block& in, int n, Block& out, int m, int channels, std::uint64_t start,
+                      std::uint64_t first) noexcept {
     if (!bank) {
         for (int i = 0; i < n; ++i) {
             const float l = in[0][i], r = in[1][i];
@@ -77,15 +96,12 @@ void Converter::add(const Block& in, int n, Block& out, int m, int channels, std
         return;
     }
     // Keep a contiguous past+present window so the inner loop can be vectorised.
-    constexpr int past = taps + 4;
     std::array<std::array<float, maxBlock + past>, 2> window;
     for (int c = 0; c < 2; ++c) {
         std::copy_n(history[c].data(), past, window[c].data());
         std::copy_n(in[c].data(), n, window[c].data() + past);
         std::copy_n(window[c].data() + n, past, history[c].data());
     }
-    const auto start = frameAt(tick, from);
-    const auto first = frameAt(tick, to);
     const int divisor = std::gcd(from, to);
     for (int i = 0; i < m; ++i) {
         const auto pos = (first + i) * from;

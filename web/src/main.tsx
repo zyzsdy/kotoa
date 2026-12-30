@@ -60,6 +60,7 @@ import {
 function EngineHealth() {
   const s = useStudio()
   const h = useHealth()
+  const clock = s.asio.frames && s.asio.rate ? `ASIO · ${s.asio.rate / 1000} kHz` : '48 kHz'
   const delay = Math.max(
     0,
     ...s.scene.nodes.filter((n) => n.kind === 'destination').map((n) => s.latency[n.id] || 0),
@@ -68,13 +69,17 @@ function EngineHealth() {
     <button
       className={
         'health ' +
-        (h.clip || h.cpu >= 95 ? 'bad' : h.drops || h.cpu >= 80 || s.latencyChanged || s.safe ? 'warn' : '')
+        (h.clip || h.cpu >= 95
+          ? 'bad'
+          : h.drops || h.cpu >= 80 || s.latencyChanged || s.safe || s.asio.error
+            ? 'warn'
+            : '')
       }
       onClick={(e) => menu({ kind: 'health' }, e.currentTarget)}
       data-hint={tr('引擎诊断与设备 · 路径延迟不含设备缓冲')}
     >
       {native ? <i className="led" /> : <Activity size={14} />}
-      <b>{!native ? tr('离线预览') : s.safe ? tr('安全模式') : '48 kHz'}</b>
+      <b>{!native ? tr('离线预览') : s.safe ? tr('安全模式') : clock}</b>
       {native && (
         <>
           <span>{delay.toFixed(1)} ms</span>

@@ -7,6 +7,7 @@ namespace kotoa {
 // to compensate clock mismatch without ever blocking either callback.
 class ClockFifo {
   public:
+    explicit ClockFifo(const std::atomic<unsigned>* burst = nullptr) : renderBurst(burst) {}
     struct Pair {
         float l, r;
     };
@@ -53,7 +54,13 @@ class ClockFifo {
         const auto last = write.load(std::memory_order_acquire);
         auto at = read.load(std::memory_order_relaxed);
         const auto available = last - at;
-        const int target = int(reserve.load(std::memory_order_relaxed)) + int(count * ratio * .5);
+        // A hardware-clocked render can service several graph slices in
+        // a single burst. Keep enough queued across independent endpoints
+        // to bridge that whole period plus one 10 ms device packet.
+        const auto burst = renderBurst ? renderBurst->load(std::memory_order_relaxed) : 0u;
+        const auto margin = std::min(3072u, burst + clockRate / 100u);
+        const auto headroom = std::max(reserve.load(std::memory_order_relaxed), margin);
+        const int target = int(headroom) + int(count * ratio * .5);
         if (!started) {
             if (int(available) < target) {
                 std::fill_n(dest, count, Pair{});
@@ -64,7 +71,9 @@ class ClockFifo {
             if (recovering) beginFade();
             recovering = false;
         }
-        if (available > std::max(4096u, unsigned(target + 2048))) {
+        // Priming can overshoot the target by a complete burst rounded
+        // up to the producer's next packet boundary.
+        if (available > std::max(4096u, unsigned(target) + std::max(2048u, margin))) {
             at = last - target;
             phase = 0;
             average = float(target);
@@ -141,6 +150,7 @@ class ClockFifo {
     }
 
   private:
+    const std::atomic<unsigned>* const renderBurst;
     alignas(64) std::atomic<unsigned> write{};
     alignas(64) std::atomic<unsigned> read{};
     std::array<Pair, capacity> data{};

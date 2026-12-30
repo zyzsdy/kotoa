@@ -16,6 +16,7 @@
 
 | 场景 | 连接方式 |
 | --- | --- |
+| 专业声卡低延迟监听（源码版） | 在[添加节点 → ASIO](docs/quick-start.md#用-asio-声卡低延迟监听)中选择厂商 x64 驱动，读取单声道和立体声通道，配置场景采样率和缓冲 |
 | 直播与录制 | 从 Kotoa 安装随附的 x64 插件，在 OBS 添加「Kotoa 音频源」并选 OBS 1。可用四路，无需安装虚拟声卡 |
 | 腾讯会议与直播同时使用 | 默认后端 VB-CABLE。独立安装随附的标准原包，在腾讯会议选麦克风 `CABLE Output`。默认只有人声送到会议，来宾声音进入 OBS |
 | 另需两对虚拟端点 | 自行安装 [Voicemeeter Banana](https://vb-audio.com/Voicemeeter/banana.htm)，在 Kotoa 切至 Banana。首次确认后通过 Remote API 连接 V1/V2 并接管 B1/B2 |
@@ -40,7 +41,7 @@
 | --- | --- | --- |
 | 查看会议链路，检查回传风险 | 面向开播时的通道与输出监视 | 独立置顶小窗 |
 
-**当前验证范围**　已验证 UGREEN / Realtek 的 WASAPI 收发时钟、真实进程回环和 OBS 32.0.1 的 libobs 插件接收。VB-CABLE 完成原包和识别逻辑检查，Banana 使用模拟 Remote DLL 做回调与连接测试。实际会议通话、Banana 实装、自研驱动加载与人声听感仍需现场验证。第三方插件实时处理仍与宿主同进程。正式开播前请先做一段本地录制。
+**当前验证范围**　已验证 UGREEN / Realtek 的 WASAPI 收发时钟、真实进程回环和 OBS 32.0.1 的 libobs 插件接收。ASIO 已覆盖模拟多通道驱动和本机 ASIO4ALL 静音回调，厂商声卡的实际通道映射、往返延迟和听感待硬件验证。VB-CABLE 完成原包和识别逻辑检查，Banana 使用模拟 Remote DLL 做回调与连接测试。实际会议通话、Banana 实装和自研驱动加载仍需现场验证。第三方插件和 ASIO 驱动在宿主进程内运行。正式开播前请先做一段本地录制。
 
 ## 全局设置
 
@@ -99,7 +100,7 @@ ctest --test-dir 'build/engine' -C Release --output-on-failure
 | 目录 | 内容 |
 | --- | --- |
 | [engine](engine/) | 独立 C++20 音频图、状态化重采样、延迟补偿、内置处理和时钟缓冲 |
-| [native](native/) | Win32 与 WebView2，WASAPI、进程回环、Banana Remote API、VST2 / VST3 宿主、音频线程 |
+| [native](native/) | Win32 与 WebView2，ASIO、WASAPI、进程回环、Banana Remote API、VST2 / VST3 宿主、音频线程 |
 | [obs](obs/) | OBS 音频源插件、共享内存协议与安装说明 |
 | [web/src](web/src/) | React、TypeScript、SVG 画布，场景模型、状态同步和三种视图 |
 | [driver](driver/) | WDM PortCls WaveRT 虚拟声卡、INF 和私有传输协议 |

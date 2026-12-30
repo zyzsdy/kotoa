@@ -79,7 +79,7 @@ class StereoControl {
 };
 
 // 64-tap causal windowed-sinc filter. Each wire retains its own history.
-// The two immutable coefficient banks are shared across all graphs.
+// Immutable coefficient banks are prepared before rendering.
 class Converter {
   public:
     static constexpr int taps = 64;
@@ -90,6 +90,10 @@ class Converter {
     }
     void add(const Block& in, int inFrames, Block& out, int outFrames, int channels,
              std::uint64_t clock) noexcept;
+    // At the hardware boundary both cursors are derived from the device
+    // clock. Do not round the device position via a 48 kHz tick.
+    void addAt(const Block& in, int inFrames, Block& out, int outFrames, int channels,
+               std::uint64_t sourceStart, std::uint64_t targetStart) noexcept;
 
   private:
     using Kernel = std::array<float, taps>;
@@ -97,7 +101,8 @@ class Converter {
     static Bank makeBank(int from, int to);
     int from, to;
     const Bank* bank = nullptr;
-    std::array<std::array<float, taps + 4>, 2> history{};
+    static constexpr int past = taps + 8; // up to 4:1 device-to-graph ratio
+    std::array<std::array<float, past>, 2> history{};
 };
 
 struct Auxiliary {

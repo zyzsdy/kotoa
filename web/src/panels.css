@@ -558,6 +558,69 @@
 .popover.add .search input {
   min-width: 0;
 }
+.popover.add .device-tabs button {
+  flex: auto;
+  padding-inline: 4px;
+}
+.asio-setup {
+  margin-block: 10px;
+  overflow-wrap: anywhere;
+}
+.asio-setup > select {
+  width: 100%;
+}
+.asio-filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.asio-filters select {
+  width: 100%;
+  min-width: 0;
+}
+.asio-setup small {
+  display: block;
+  margin-top: 8px;
+  color: var(--sub);
+  font-size: 11px;
+  line-height: 1.55;
+}
+.asio-setup .resource-row button {
+  padding-inline: 5px;
+}
+.asio-setup .asio-rate,
+.asio-setup .asio-buffer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+  font-size: 11.5px;
+  gap: 6px;
+}
+.inspector .asio-setup .asio-rate,
+.inspector .asio-setup .asio-buffer {
+  align-items: stretch;
+}
+.asio-stats {
+  margin: 10px 0;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  background: var(--well);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+  font-size: 11.5px;
+}
+.asio-stats strong {
+  display: block;
+  margin-bottom: 5px;
+}
+.asio-stats .setting {
+  flex-wrap: wrap;
+  column-gap: 6px;
+}
+.asio-stats code {
+  margin-left: auto;
+}
 .popover.context,
 .popover.scenes {
   width: 230px;
@@ -723,6 +786,10 @@
 .dialog input {
   margin: 18px 0 22px;
   width: 100%;
+}
+.dialog p {
+  max-height: 52vh;
+  overflow-y: auto;
 }
 .dialog > div {
   justify-content: flex-end;

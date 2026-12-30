@@ -127,8 +127,8 @@ std::vector<HardwareInfo> Devices::enumerate() {
     return result;
 }
 
-Port::Port(Id key, Kind type, std::atomic<bool>& emergency)
-    : id(std::move(key)), kind(type), panic(emergency) {
+Port::Port(Id key, Kind type, std::atomic<bool>& emergency, const RenderClock* clock)
+    : id(std::move(key)), kind(type), fifo(clock ? &clock->externalFrames : nullptr), panic(emergency) {
     for (int i = 0; i < 8; ++i)
         if (virtualId(i) == id) index = i;
     for (int i = 1; i <= int(obslink::buses); ++i)
@@ -142,6 +142,13 @@ Port::~Port() {
 }
 
 void Port::read(Block& input, int n, std::uint64_t) noexcept {
+    if (isAsio()) {
+        if (asioBlock)
+            for (int c = 0; c < 2; ++c) std::copy_n((*asioBlock)[c].data(), n, input[c].data());
+        else
+            input.clear(n);
+        return;
+    }
     if (flushInput.exchange(false)) fifo.discard();
     Pair frames[maxBlock];
     fifo.take(frames, n, double(inputRate.load(std::memory_order_relaxed)) / clockRate);
@@ -153,17 +160,35 @@ void Port::read(Block& input, int n, std::uint64_t) noexcept {
 
 void Port::write(const Block& output, int n) noexcept {
     if (!ready) return;
+    if (isAsio()) {
+        if (asioBlock)
+            for (int c = 0; c < 2; ++c) std::copy_n(output[c].data(), n, (*asioBlock)[c].data());
+        return;
+    }
     // Do not queue speech while Banana is launching, or while a driver
     // microphone has no consumer. The first active callback starts fresh.
     if (isVirtual() && !running) return;
     if (publisher) {
         static_assert(block == obslink::frames);
-        if (n == block) {
-            Block safe;
+        // ASIO periods need not be multiples of the OBS transport quantum.
+        const auto generation = connection.load();
+        if (obsConnection != generation) {
+            obsConnection = generation;
+            obsFill = 0;
+        }
+        for (int offset = 0; offset < n;) {
+            const int count = std::min(n - offset, int(block) - obsFill);
             for (int c = 0; c < 2; ++c)
-                for (int i = 0; i < n; ++i) safe[c][i] = std::clamp(output[c][i], -1.f, 1.f);
-            if (panic) safe.clear(n);
-            publisher->send(safe[0].data(), safe[1].data());
+                for (int i = 0; i < count; ++i)
+                    obsPacket[c][obsFill + i] = std::clamp(output[c][offset + i], -1.f, 1.f);
+            obsFill += count;
+            offset += count;
+            if (panic) obsPacket.clear(obsFill);
+            if (obsFill == block) {
+                if (ready && connection == generation)
+                    publisher->send(obsPacket[0].data(), obsPacket[1].data());
+                obsFill = 0;
+            }
         }
         return;
     }
@@ -203,6 +228,10 @@ void Port::resume(HardwareInfo target) {
     appPid = target.pid;
     appBirth = target.created;
     boundEndpoint = target.id;
+    if (isAsio()) {
+        opening = true;
+        return;
+    }
     if (obsBus) {
         if (!publisher->start(obsBus)) throw GraphError("OBS 通道已被占用或无法创建共享缓冲");
         ready = running = true;
@@ -394,19 +423,29 @@ void Devices::closeIdleBridge() {
 }
 void Devices::stopAll() {
     holdAll();
+    asio.shutdown();
     live = false;
 }
 void Devices::holdAll() {
     remembered.clear();
     for (auto& [id, port] : ports) port->ready = false;
+    asio.stop();
     closeBridge();
     for (auto& [id, port] : ports) port->shutdown();
+}
+void Devices::holdAsio() {
+    for (const auto& id : selected) {
+        auto& port = *ports.at(id);
+        if (port.isAsio() && (port.opening || port.ready)) port.shutdown();
+    }
+    asio.stop();
 }
 void Devices::hold(const Id& id) {
     if (!live || !selected.contains(id) || !ports.contains(id)) throw GraphError("设备尚未绑定");
     auto& port = ports.at(id);
     port->shutdown();
     port->failed = false;
+    if (port->isAsio()) syncAsio();
     if (port->isVirtual() && backend != Backend::banana) closeIdleBridge();
 }
 
@@ -416,11 +455,13 @@ std::shared_ptr<Port> Devices::bind(const Id& id, Kind kind) {
         if (it->second->kind != kind) throw GraphError("设备方向不匹配");
         return it->second;
     }
-    auto port = std::make_shared<Port>(id, kind, panic);
+    auto port = std::make_shared<Port>(id, kind, panic, clock);
     if (port->isVirtual()) {
         if (kind != direction(port->index)) throw GraphError("虚拟声卡方向不匹配");
     } else if (port->obsBus) {
         if (kind != Kind::destination) throw GraphError("OBS 只能用作输出");
+    } else if (port->isAsio()) {
+        if (!validAsioId(id, kind)) throw GraphError("ASIO 驱动标识无效");
     } else if (port->isApp() || id == "unbound:process:1" || id == "unbound:process:2") {
         if (kind != Kind::source || id == "process:") throw GraphError("进程只能用作输入");
     } else if (id != (kind == Kind::source ? "unbound:input" : "unbound:output") &&
@@ -430,7 +471,7 @@ std::shared_ptr<Port> Devices::bind(const Id& id, Kind kind) {
     return port;
 }
 
-void Devices::activate(const Graph& graph, Backend mode, const Id& scene) {
+void Devices::activate(const Graph& graph, Backend mode, const Id& scene, AsioConfig config) {
     std::set<Id> next;
     for (const auto& n : graph.nodes)
         if (n.kind != Kind::mixer) next.insert(n.device);
@@ -455,8 +496,10 @@ void Devices::activate(const Graph& graph, Backend mode, const Id& scene) {
             }
         }
         if (mode != backend && (!switching || port.isVirtual())) keep = false;
+        if (port.isAsio() && config != asioConfig) keep = false;
         if (!keep) port.shutdown();
     }
+    asioConfig = config;
     if (backend != mode) {
         closeBridge();
         backend = mode;
@@ -476,7 +519,10 @@ void Devices::activate(const Graph& graph, Backend mode, const Id& scene) {
     selected = std::move(next);
     activeScene = scene;
     live = true;
-    if (recalled) reopen(*recalled);
+    if (recalled)
+        reopen(*recalled);
+    else
+        syncAsio();
     // Keep ports referenced by a graph until its last audio block is retired.
     std::erase_if(ports, [&](const auto& item) {
         return !selected.contains(item.first) && item.second.use_count() == 1 && !item.second->isVirtual();
@@ -521,6 +567,7 @@ std::vector<HardwareInfo> appEndpoints(const std::vector<AppTarget>& apps,
 }
 
 void Devices::refresh() {
+    asio.refresh();
     auto physical = access.enumerate ? access.enumerate() : enumerate();
     hasBanana = bananaInstalled();
     auto apps = access.enumerate ? std::vector<AppTarget>{} : discoverApps();
@@ -546,7 +593,8 @@ void Devices::refresh() {
     for (auto& [id, port] : ports) {
         if (!selected.contains(id)) continue;
         if (port->obsBus || (port->isVirtual() && backend != Backend::cable)) continue;
-        const bool online = port->isVirtual()
+        const bool online = port->isAsio() ? asio.available(id)
+                            : port->isVirtual()
                                 ? (port->index == 4 && cable() &&
                                    (port->boundEndpoint.empty() || port->boundEndpoint == cable()->id))
                                 : std::any_of(hardware.begin(), hardware.end(), [&](auto& d) {
@@ -560,6 +608,7 @@ void Devices::refresh() {
             port->disconnected = true;
         }
     }
+    syncAsio();
     const bool missing =
         (backend == Backend::native && !installed) || (backend == Backend::banana && !hasBanana);
     if (bridgeFailed.exchange(false) || missing) {
@@ -575,11 +624,57 @@ void Devices::refresh() {
     }
 }
 
+void Devices::syncAsio() {
+    std::vector<std::shared_ptr<Port>> active;
+    for (const auto& id : selected) {
+        const auto& p = ports.at(id);
+        if (p->isAsio() && (p->opening || p->ready)) active.push_back(p);
+    }
+    asio.sync(active, asioConfig);
+}
+bool Devices::pollAsio() {
+    if (!asio.poll()) return false;
+    // A lost clock or failed stream invalidates earlier authorisations
+    // for the same interface, including those in dormant scenes.
+    if (const auto id = asio.failedDriver(); !id.empty())
+        for (auto& [scene, saved] : remembered)
+            std::erase_if(saved.open, [&](const auto& item) {
+                return item.first.starts_with("asio:") && asioDriverId(item.first) == id;
+            });
+    forgetDisconnected();
+    return true;
+}
+
+// Some interfaces require duplex activation. Validate every requested
+// endpoint before staging anything, then submit exactly one channel mask.
+void Devices::resumeAsio(const std::vector<Id>& ids) {
+    for (const auto& id : ids) {
+        if (!live || !selected.contains(id) || !ports.at(id)->isAsio()) throw GraphError("设备尚未绑定");
+        if (!asio.available(id)) throw GraphError("ASIO 通道已变化，请重新绑定");
+    }
+    std::vector<Port*> staged;
+    staged.reserve(ids.size());
+    try {
+        for (const auto& id : ids) {
+            auto& port = *ports.at(id);
+            if (port.opening || port.ready) continue;
+            port.resume({id, port.kind});
+            staged.push_back(&port);
+        }
+        syncAsio();
+    } catch (...) {
+        for (auto* port : staged) port->shutdown();
+        throw;
+    }
+}
+
 void Devices::resume(const Id& id) {
     if (!live || !selected.contains(id) || !ports.contains(id)) throw GraphError("设备尚未绑定");
     auto& port = ports.at(id);
     if (port->opening || port->ready) return;
-    if (port->obsBus) {
+    if (port->isAsio()) {
+        resumeAsio({id});
+    } else if (port->obsBus) {
         port->resume();
     } else if (!port->isVirtual()) {
         auto it = std::find_if(hardware.begin(), hardware.end(), [&](auto& d) { return d.id == id; });
@@ -629,7 +724,14 @@ Value Devices::status() const {
                                                                  : "online"},
                             {"active", p && p->running && ready}});
         if (online && info.usableDefault(backend)) put(item, "systemDefault", true);
-        if (online && (info.id.starts_with("capture:") || info.id.starts_with("render:"))) {
+        if (online && info.id.starts_with("asio:")) {
+            if (info.format.channels) put(item, "channels", int(info.format.channels));
+            if (info.format.rate) put(item, "sampleRate", int(info.format.rate));
+            if (ready) {
+                put(item, "streamRate", int(info.format.rate));
+                put(item, "streamChannels", int(info.format.channels));
+            }
+        } else if (online && (info.id.starts_with("capture:") || info.id.starts_with("render:"))) {
             const auto mix = ready && p->running ? p->mixFormat.load() : DeviceFormat{};
             // The device property describes the shared-mode endpoint. The
             // client stream may be separately converted to 48 kHz by WASAPI.
@@ -664,6 +766,10 @@ Value Devices::status() const {
                 put(item, "detail", Text::fromUTF8("连接中"));
             else if (p->disconnected && online && !ready)
                 put(item, "detail", Text::fromUTF8("已重连 · 安全静音中"));
+            if (p->isAsio()) {
+                list.append(item);
+                return;
+            }
             put(item, "fill", int(p->fifo.fill()));
             put(item, "drift", p->fifo.correction.load());
             put(item, "drops", int(p->fifo.errors.load()));
@@ -696,7 +802,20 @@ Value Devices::status() const {
             row(d, true);
         else if (selected.contains(d.id))
             row(d, false);
+    for (const auto& pair : asio.channels()) {
+        HardwareInfo d{pair.id, pair.kind, pair.name};
+        d.format.channels = pair.count;
+        d.format.rate = pair.rate;
+        row(d, true);
+    }
+    for (const auto& id : selected) {
+        const auto& p = *ports.at(id);
+        if (p.isAsio() && std::none_of(asio.channels().begin(), asio.channels().end(),
+                                       [&](const auto& pair) { return pair.id == id; }))
+            row({id, p.kind, {}}, asio.available(id));
+    }
     return object({{"type", "devices"},
+                   {"asio", asio.status()},
                    {"devices", list},
                    {"driver", installed},
                    {"cable", cable() != nullptr},
@@ -722,6 +841,7 @@ bool Devices::matches(const Id& id, const Binding& binding, Backend mode) const 
         return id == "mic:1" && cable() && cable()->id == binding.endpoint;
     }
     if (id != binding.endpoint || id.starts_with("unbound:")) return false;
+    if (id.starts_with("asio:")) return !binding.pid && !binding.created && asio.available(id);
     return std::any_of(hardware.begin(), hardware.end(), [&](const HardwareInfo& d) {
         return d.id == id && !d.managed(mode) && d.pid == binding.pid && d.created == binding.created;
     });
@@ -737,16 +857,32 @@ void Devices::forgetDisconnected() {
 
 void Devices::reopen(const Connections& saved) {
     if (saved.mode != backend) return;
+    std::vector<Id> group;
     for (const auto& [id, binding] : saved.open) {
         if (!selected.contains(id) || !matches(id, binding, backend)) continue;
         auto& port = *ports.at(id);
         if (port.opening || port.ready) continue;
+        if (port.isAsio()) {
+            group.push_back(id);
+            continue;
+        }
         try {
             resume(id);
         } catch (const GraphError& error) {
             // A missing or occupied port must not take down other paths.
             port.startupError = Text::fromUTF8(error.what());
         }
+    }
+    try {
+        resumeAsio(group);
+    } catch (const GraphError& error) {
+        if (group.empty()) throw;
+        for (const auto& id : group) {
+            auto& port = *ports.at(id);
+            port.failed = true;
+            port.startupError = Text::fromUTF8(error.what());
+        }
+        syncAsio();
     }
 }
 
@@ -814,6 +950,7 @@ bool Devices::restore(const Value& previous) {
 
 unsigned Devices::errors() const {
     unsigned total = backend == Backend::native && connected ? driverDrops.load() : 0;
+    total += asio.errors();
     if (live)
         for (const auto& [id, p] : ports)
             if (selected.contains(id)) total += p->fifo.errors;

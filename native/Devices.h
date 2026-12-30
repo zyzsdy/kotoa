@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "Common.h"
+#include "Asio.h"
 #include "ClockFifo.h"
 #include "Transport.h"
 #include "AudioLink.h"
@@ -58,7 +59,7 @@ std::vector<HardwareInfo> appEndpoints(const std::vector<AppTarget>& apps,
 
 class Port final : public Endpoint {
   public:
-    Port(Id, Kind, std::atomic<bool>& panic);
+    Port(Id, Kind, std::atomic<bool>& panic, const RenderClock* clock = nullptr);
     ~Port() override;
     void read(Block& input, int frames, std::uint64_t clock) noexcept override;
     void write(const Block& output, int frames) noexcept override;
@@ -68,6 +69,8 @@ class Port final : public Endpoint {
     int index = -1;
     int obsBus = 0;
     bool isApp() const { return id.starts_with("process:"); }
+    bool isAsio() const { return id.starts_with("asio:"); }
+    Block* asioBlock = nullptr; // Render owner only, scoped to one ASIO slice.
     DWORD appPid{};
     uint64_t appBirth{};
     Id boundEndpoint;
@@ -87,6 +90,9 @@ class Port final : public Endpoint {
     std::jthread worker;
     std::atomic<bool> flushInput{};
     std::unique_ptr<obslink::Publisher> publisher;
+    Block obsPacket;
+    int obsFill{};
+    uint64_t obsConnection{};
     void wasapi(std::stop_token stop, const HardwareInfo& device);
 };
 
@@ -95,18 +101,25 @@ class Port final : public Endpoint {
 struct DeviceAccess {
     std::function<std::vector<HardwareInfo>()> enumerate;
     std::function<void(Port&, const HardwareInfo&)> open;
+    AsioAccess asio;
 };
 
 class Devices {
   public:
-    explicit Devices(std::atomic<bool>& p, DeviceAccess io = {}) : panic(p), access(std::move(io)) {}
+    explicit Devices(std::atomic<bool>& p, DeviceAccess io = {}, RenderClock* render = nullptr)
+        : panic(p), access(std::move(io)), clock(render), asio(render, std::move(access.asio)) {}
     ~Devices();
     static std::vector<HardwareInfo> enumerate();
     std::shared_ptr<Port> bind(const Id& id, Kind kind);
-    void activate(const Graph& graph, Backend mode, const Id& scene = {});
+    void activate(const Graph& graph, Backend mode, const Id& scene = {}, AsioConfig config = {});
+    void inspectAsio(const Id& driver, bool panel) { asio.inspect(driver, panel); }
+    bool pollAsio();
+    AsioConfig asioConfig;
     void refresh();
     void resume(const Id& device);
+    void resumeAsio(const std::vector<Id>& devices);
     void hold(const Id& device);
+    void holdAsio();
     void holdAll();
     Value status() const;
     Value startupState() const;
@@ -120,6 +133,9 @@ class Devices {
   private:
     std::atomic<bool>& panic;
     DeviceAccess access;
+    const RenderClock* clock;
+    AsioHost asio;
+    void syncAsio();
     struct Binding {
         Id endpoint;
         DWORD pid;
