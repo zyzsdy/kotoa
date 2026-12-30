@@ -12,7 +12,7 @@ import {
   Headphones,
   AppWindow,
   Monitor,
-  Star,
+  PinIcon,
   Volume2,
   VolumeX,
 } from 'lucide-react'
@@ -42,6 +42,7 @@ import {
   isPhysical,
   isProcess,
   layoutText,
+  nodeOf,
   rateText,
   refs,
   type Track,
@@ -110,7 +111,7 @@ export function Pin({ node: n, full = false }: { node: Track; full?: boolean }) 
       disabled={locked(read())}
       onClick={() => updateNode(n.id, { pinned: !active })}
     >
-      <Star size={13} fill={active ? 'currentColor' : 'none'} />
+      <PinIcon size={13} fill={active ? 'currentColor' : 'none'} />
       {full && (active ? tr('已固定') : tr('未固定'))}
     </button>
   )
@@ -224,6 +225,12 @@ export function Meter({
   )
 }
 
+// Some hosts turn Shift+wheel into a horizontal wheel event.
+export const wheelDirection = (e: Pick<WheelEvent, 'deltaX' | 'deltaY' | 'shiftKey'>) =>
+  -Math.sign(e.deltaY || (e.shiftKey ? e.deltaX : 0))
+const fineFaderStep = 0.1
+export const faderStep = (shift: boolean) => (shift ? fineFaderStep : 1)
+
 // +12 → 0 occupies the top quarter of the travel. Reserve most of the
 // remaining space for precise adjustments in the usual broadcast range.
 const fromDb = (db: number) => (db < -24 ? ((db + 60) * 0.2) / 36 : 0.2 + ((db + 24) * 0.8) / 36)
@@ -246,8 +253,9 @@ export function Fader({
     const wheel = (e: WheelEvent) => {
       e.preventDefault()
       e.stopPropagation()
-      const node = read().scene.nodes.find((d) => d.id === n.id)
-      if (node) adjust(n.id, node.db - Math.sign(e.deltaY) * (e.ctrlKey ? 0.05 : e.shiftKey ? 0.2 : 1))
+      const node = nodeOf(read().scene, n.id)
+      const direction = wheelDirection(e)
+      if (node && direction) adjust(n.id, node.db + direction * faderStep(e.shiftKey))
     }
     el.addEventListener('wheel', wheel, { passive: false })
     return () => el.removeEventListener('wheel', wheel)
@@ -259,14 +267,14 @@ export function Fader({
     const at = horizontal ? x : -y
     if (drag.fine !== fine) {
       drag.origin = drag.last
-      drag.db = read().scene.nodes.find((node) => node.id === n.id)?.db ?? n.db
+      drag.db = nodeOf(read().scene, n.id)?.db ?? n.db
       drag.fine = fine
     }
     drag.last = at
     // Use pointer travel in CSS pixels for fine mode, regardless of canvas zoom.
     const pixels = at - drag.origin
     const t = fromDb(drag.db) + pixels / (horizontal ? rect.width : rect.height)
-    adjust(n.id, fine ? drag.db + Math.trunc(pixels) * 0.05 : toDb(Math.min(1, Math.max(0, t))), key)
+    adjust(n.id, fine ? drag.db + Math.trunc(pixels) * fineFaderStep : toDb(Math.min(1, Math.max(0, t))), key)
   }
   return (
     <div
@@ -281,7 +289,7 @@ export function Fader({
       aria-valuetext={dbText(n.db)}
       data-hint={tr('输出增益')}
       data-hint-value={dbText(n.db)}
-      data-hint-detail={tr('双击归零 · 滚轮调节 · Shift 0.2 dB · Ctrl 0.05 dB')}
+      data-hint-detail={tr('双击归零 · 滚轮调节 · 按住 Shift 微调 0.1 dB')}
       className={'fader ' + (horizontal ? 'horizontal ' : '') + (large ? 'large' : '')}
       style={{ '--gain': fromDb(n.db) * 100 + '%' } as CSSProperties}
       onPointerDown={(e) => {
@@ -289,12 +297,12 @@ export function Fader({
         const rect = e.currentTarget.querySelector('span')!.getBoundingClientRect()
         const grabbed = (e.target as Element).closest('b')
         const last = horizontal ? e.clientX : -e.clientY
-        const relative = grabbed || e.ctrlKey
+        const relative = grabbed || e.shiftKey
         start.current = {
           key: crypto.randomUUID(),
           rect,
           last,
-          fine: e.ctrlKey,
+          fine: e.shiftKey,
           origin: relative ? last : horizontal ? rect.left : -rect.bottom,
           db: relative ? n.db : -60,
         }
@@ -302,14 +310,14 @@ export function Fader({
         if (!relative) move(e.clientX, e.clientY, false)
       }}
       onPointerMove={(e) => {
-        if (start.current) move(e.clientX, e.clientY, e.ctrlKey)
+        if (start.current) move(e.clientX, e.clientY, e.shiftKey)
       }}
       onLostPointerCapture={() => {
         start.current = undefined
       }}
       onDoubleClick={() => adjust(n.id, 0)}
       onKeyDown={(e) => {
-        const delta = e.ctrlKey ? 0.05 : e.shiftKey ? 0.2 : 1
+        const delta = faderStep(e.shiftKey)
         if (['ArrowUp', 'ArrowRight', 'ArrowLeft', 'ArrowDown', 'Home', 'End', '0'].includes(e.key)) {
           e.preventDefault()
           adjust(

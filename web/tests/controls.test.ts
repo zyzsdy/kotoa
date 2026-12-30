@@ -3,6 +3,8 @@ import { expect, it } from 'vitest'
 import { defaultParams, paramSpecs, validParams } from '../src/builtins'
 import {
   checkScene,
+  dbText,
+  limitDb,
   mixerDefaults,
   nodeOf,
   rebind,
@@ -36,6 +38,18 @@ function restore(scene: ReturnType<typeof template>) {
   })
   return { ...result, writes, raw, saved: result.scenes[0] }
 }
+
+it('rounds fader edits to tenths without changing saved gains when loading a scene', () => {
+  const scene = template()
+  nodeOf(scene, 'music').db = -8.45
+  const gain = nodeOf(restore(scene).saved, 'music').db
+  expect(gain).toBe(-8.45)
+  expect(dbText(gain)).toBe('-8.45 dB')
+  expect(limitDb(-8.46)).toBe(-8.5)
+  expect(limitDb(3.44)).toBe(3.4)
+  expect(limitDb(-60.1)).toBe(-60)
+  expect(limitDb(12.1)).toBe(12)
+})
 
 it('upgrades legacy microphones without folding a one-sided signal before the user can select L or R', () => {
   const old = legacy()
@@ -132,6 +146,9 @@ it('validates each builtin and rejects invalid controls or damaged parameters', 
     { swap: 1 },
     { invert: null },
     { bypass: 'false' },
+    { liveOrder: -1 },
+    { liveOrder: 1.5 },
+    { liveOrder: '2' },
     { channelMode: 'left' },
   ]) {
     const scene = template()

@@ -38,6 +38,44 @@
 }
 .live-card .node-name {
   font-size: 16px;
+  flex: 1;
+}
+button.live-grip {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0;
+  gap: 2px;
+  border: 0;
+  background: transparent;
+  cursor: grab;
+  touch-action: none;
+}
+.live-grip:disabled {
+  opacity: 1;
+  margin-right: 20px;
+}
+.live-grip svg {
+  color: var(--muted);
+}
+.live-grip:hover svg,
+.live-grip:focus-visible svg,
+.dragging .live-grip svg {
+  color: var(--accent);
+}
+.live-row.reordering,
+.reordering .live-grip {
+  cursor: grabbing;
+}
+.live-row .live-card.dragging {
+  z-index: 1;
+  border-color: var(--accent);
+  box-shadow: 0 3px 14px #0003;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .live-row.reordering .live-card:not(.dragging) {
+    transition: translate 140ms ease-out;
+  }
 }
 .live-name,
 .mini-name {
@@ -46,6 +84,10 @@
   justify-content: center;
   gap: 5px;
   min-width: 0;
+}
+.live-name {
+  margin-inline: -7px;
+  gap: 2px;
 }
 .goes {
   display: flex;

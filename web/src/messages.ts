@@ -120,9 +120,9 @@ export const messages: Record<string, [string, string]> = {
     'ピーク保持 1.2 秒 · クリックでクリップを解除',
   ],
   ' 输出增益': [' output gain', ' 出力ゲイン'],
-  '双击归零 · 滚轮调节 · Shift 0.2 dB · Ctrl 0.05 dB': [
-    'Double-click to reset · Scroll to adjust · Shift 0.2 dB · Ctrl 0.05 dB',
-    'ダブルクリックでリセット · ホイールで調整 · Shift 0.2 dB · Ctrl 0.05 dB',
+  '双击归零 · 滚轮调节 · 按住 Shift 微调 0.1 dB': [
+    'Double-click to reset · Scroll to adjust · Hold Shift for 0.1 dB steps',
+    'ダブルクリックでリセット · ホイールで調整 · Shift を押しながら 0.1 dB 刻みで微調整',
   ],
   静音: ['Mute', 'ミュート'],
   已静音: ['Muted', '消音中'],
@@ -400,9 +400,13 @@ export const messages: Record<string, [string, string]> = {
   仅侧链控制: ['Sidechain only', '制御のみ'],
   未接出: ['Not routed', '未接続'],
   旁通或启用整条插件链: ['Bypass or enable all effects', '全エフェクトのバイパスを切り替え'],
-  '点击混音器标题旁的星标，将通道固定到直播控台。': [
-    'Click the star next to a mixer name to pin it here.',
-    'ミキサー名の横の星印を押して、チャンネルを固定できます。',
+  左右拖动或按方向键调整顺序: [
+    'Drag or use the left and right arrow keys to reorder',
+    '左右にドラッグするか、左右の矢印キーで並べ替え',
+  ],
+  '点击混音器标题旁的图钉，将通道固定到直播控台。': [
+    'Click the pin next to a mixer name to show it here.',
+    'ミキサー名の横のピンを押すと、ここにチャンネルを固定できます。',
   ],
   返回路由画布: ['Back to routing', 'ルーティングに戻る'],
   实时目的地监视: ['Output monitor', '出力モニター'],
@@ -412,9 +416,9 @@ export const messages: Record<string, [string, string]> = {
   还没有目的地: ['No outputs yet', '出力がありません'],
   拖动贴边: ['Drag to dock', 'ドラッグして端に固定'],
   切换横竖方向: ['Switch orientation', '縦横を切り替え'],
-  '滚轮调节 · Shift 0.2 dB · Ctrl 0.05 dB': [
-    'Scroll to adjust · Shift 0.2 dB · Ctrl 0.05 dB',
-    'ホイールで調整 · Shift 0.2 dB · Ctrl 0.05 dB',
+  '滚轮调节 · 按住 Shift 微调 0.1 dB': [
+    'Scroll to adjust · Hold Shift for 0.1 dB steps',
+    'ホイールで調整 · Shift を押しながら 0.1 dB 刻みで微調整',
   ],
   总静音: ['Mute all', '全消音'],
   恢复: ['Restore', '解除'],
@@ -695,11 +699,17 @@ export const messages: Record<string, [string, string]> = {
   立体声宽度: ['Stereo width', 'ステレオ幅'],
   居中: ['Center', '中央'],
   原始宽度: ['Original width', '元の幅'],
-  '下调偏左，上调偏右': ['Down for left, up for right', '下で左へ、上で右へ'],
-  '下调分离，上调合并': ['Down to widen, up to merge', '下で広げ、上でモノラルに近づけます'],
-  '拖动或滚轮 · Ctrl 微调 · 双击复位': [
-    'Drag or scroll · Ctrl for fine steps · Double-click to reset',
-    'ドラッグかホイール · Ctrl で微調整 · ダブルクリックでリセット',
+  '向左调节使声音偏左，向右调节使声音偏右': [
+    'Turn left to pan left, right to pan right',
+    '左に回すと音が左に、右に回すと右に寄ります',
+  ],
+  '向左调节加宽声场，向右调节收窄声场': [
+    'Turn left to widen the stereo field, right to narrow it',
+    '左に回すと音場が広がり、右に回すと狭まります',
+  ],
+  '拖动或滚轮 · 按住 Shift 微调 · 双击复位': [
+    'Drag or scroll · Hold Shift for fine steps · Double-click to reset',
+    'ドラッグかホイール · Shift を押しながら微調整 · ダブルクリックでリセット',
   ],
   左右声道互换: ['Swap left and right channels', '左右チャンネルを入れ替え'],
   '极性反转（相位反转）': ['Invert polarity (phase inversion)', '極性反転（位相反転）'],

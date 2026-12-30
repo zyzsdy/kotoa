@@ -1,14 +1,22 @@
 import { tr } from './i18n'
 import { iconHint } from './Tooltip'
-import { useEffect, useRef, useState } from 'react'
-import { AppWindow, ArrowDownLeft, ArrowRight, GripHorizontal, Maximize2, Star } from 'lucide-react'
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import {
+  AppWindow,
+  ArrowDownLeft,
+  ArrowRight,
+  GripHorizontal,
+  GripVertical,
+  Maximize2,
+  Pin,
+} from 'lucide-react'
 import { send, subscribeMeters } from './bridge'
-import { nameOf, dbText, localFault, outgoing, trace, type Track } from './model'
-import { Fader, Gain, guardState, Meter, Mute, Name, Resume, tint } from './Controls'
-import { bypass, patch, toggleTrace, useStudio } from './studio'
+import { nameOf, dbText, localFault, orderedMixers, outgoing, trace, type Track } from './model'
+import { Fader, faderStep, Gain, guardState, Meter, Mute, Resume, tint, wheelDirection } from './Controls'
+import { bypass, moveLiveMixer, patch, toggleTrace, useStudio } from './studio'
 import { MixerSwitch } from './Stereo'
 
-function LiveCard({ n, destinations }: { n: Track; destinations: string[] }) {
+function LiveCard({ n, destinations, children }: { n: Track; destinations: string[]; children: ReactNode }) {
   const s = useStudio()
   const [gr, setGr] = useState(0)
   const last = useRef(0)
@@ -48,7 +56,7 @@ function LiveCard({ n, destinations }: { n: Track; destinations: string[] }) {
       <span className="stripe" />
       <div className="live-name">
         <MixerSwitch node={n} />
-        <Name node={n} />
+        {children}
       </div>
       <div className="goes" data-hint={label}>
         <ArrowRight size={12} />
@@ -80,9 +88,119 @@ function LiveCard({ n, destinations }: { n: Track; destinations: string[] }) {
   )
 }
 
+// Only move the card elements during the preview. A drop publishes one scene edit.
+function useMixerDrag(pinned: Track[], sceneId: string) {
+  const cancel = useRef<(() => void) | null>(null)
+  useEffect(() => () => cancel.current?.(), [sceneId])
+  return (e: ReactPointerEvent<HTMLButtonElement>, from: number) => {
+    if (e.button !== 0 || !e.isPrimary || cancel.current || pinned.length < 2) return
+    const grip: HTMLButtonElement = e.currentTarget
+    const row = grip.closest<HTMLElement>('.live-row')!
+    const cards = Array.from(row.querySelectorAll<HTMLElement>('.live-card'))
+    const pitch = cards[1].getBoundingClientRect().left - cards[0].getBoundingClientRect().left
+    const { left, right } = row.getBoundingClientRect()
+    const origin = e.clientX + row.scrollLeft
+    const { pointerId } = e
+    let x = e.clientX
+    let to = from
+    let frame = 0
+    let lastScroll = 0
+    let dragging = false
+    const preview = () => {
+      const dx = Math.max(
+        -from * pitch,
+        Math.min((cards.length - 1 - from) * pitch, x + row.scrollLeft - origin),
+      )
+      cards[from].style.translate = dx + 'px'
+      const next = from + Math.round(dx / pitch)
+      if (next === to) return
+      to = next
+      cards.forEach((card, i) => {
+        if (i === from) return
+        const shift = i >= Math.min(from, to) && i <= Math.max(from, to)
+        card.style.translate = shift ? Math.sign(from - to) * pitch + 'px' : ''
+      })
+    }
+    const scroll = (now: number) => {
+      frame = 0
+      const edge = Math.min(0, x - left - 40) + Math.max(0, x - right + 40)
+      if (!edge) return
+      const before = row.scrollLeft
+      const elapsed = lastScroll ? Math.min(40, now - lastScroll) : 16
+      lastScroll = now
+      row.scrollLeft += Math.max(-1, Math.min(1, edge / 40)) * elapsed
+      if (row.scrollLeft !== before) {
+        preview()
+        frame = requestAnimationFrame(scroll)
+      }
+    }
+    const controller = new AbortController()
+    const options = { signal: controller.signal }
+    const finish = () => {
+      controller.abort()
+      cancelAnimationFrame(frame)
+      cancel.current = null
+      row.classList.remove('reordering')
+      cards[from].classList.remove('dragging')
+      cards.forEach((card) => (card.style.translate = ''))
+      if (grip.hasPointerCapture(pointerId)) grip.releasePointerCapture(pointerId)
+    }
+    cancel.current = finish
+    grip.setPointerCapture(pointerId)
+    grip.addEventListener(
+      'pointermove',
+      (event) => {
+        if (event.pointerId !== pointerId) return
+        if (!dragging) {
+          if (Math.abs(event.clientX - x) < 4) return
+          dragging = true
+          row.classList.add('reordering')
+          cards[from].classList.add('dragging')
+        }
+        x = event.clientX
+        preview()
+        if (!frame) {
+          lastScroll = 0
+          frame = requestAnimationFrame(scroll)
+        }
+      },
+      options,
+    )
+    grip.addEventListener(
+      'pointerup',
+      (event) => {
+        if (event.pointerId !== pointerId) return
+        finish()
+        moveLiveMixer(pinned[from].id, pinned[to].id)
+      },
+      options,
+    )
+    grip.addEventListener('pointercancel', finish, options)
+    grip.addEventListener('lostpointercapture', finish, options)
+    window.addEventListener('blur', finish, options)
+    window.addEventListener('resize', finish, options)
+    window.addEventListener(
+      'keydown',
+      (event) => {
+        if (
+          event.key === 'Escape' ||
+          event.key.startsWith('Arrow') ||
+          (event.ctrlKey && ['z', 'y'].includes(event.key.toLowerCase()))
+        ) {
+          event.preventDefault()
+          event.stopPropagation()
+          if (event.key === 'Escape') finish()
+        }
+      },
+      { ...options, capture: true },
+    )
+  }
+}
+
 export function Live() {
   const s = useStudio()
-  const pinned = s.scene.nodes.filter((n) => n.kind === 'mixer' && n.pinned)
+  const pinned = orderedMixers(s.scene).filter((n) => n.pinned)
+  const startDrag = useMixerDrag(pinned, s.scene.id)
   const unavailable = new Set(
     s.scene.nodes.filter((n) => n.device && guardState(s, n) !== 'online').map((n) => n.device),
   )
@@ -92,17 +210,41 @@ export function Live() {
   return (
     <div className="live-view">
       <div className="live-row">
-        {pinned.map((n) => (
+        {pinned.map((n, i) => (
           <LiveCard
             key={n.id}
             n={n}
             destinations={outputs.filter((d) => d.info.mainNodes.has(n.id)).map((d) => nameOf(d.n))}
-          />
+          >
+            <button
+              className="live-grip"
+              disabled={pinned.length === 1}
+              aria-label={tr('移动 ') + nameOf(n)}
+              data-hint={nameOf(n)}
+              data-hint-detail={pinned.length > 1 ? tr('左右拖动或按方向键调整顺序') : undefined}
+              onPointerDown={(e) => startDrag(e, i)}
+              onKeyDown={(e) => {
+                if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+                e.preventDefault()
+                const target = pinned[i + (e.key === 'ArrowLeft' ? -1 : 1)]
+                if (!target) return
+                const grip = e.currentTarget
+                moveLiveMixer(n.id, target.id)
+                requestAnimationFrame(() => {
+                  grip.focus({ preventScroll: true })
+                  grip.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+                })
+              }}
+            >
+              <strong className="node-name">{nameOf(n)}</strong>
+              {pinned.length > 1 && <GripVertical size={16} />}
+            </button>
+          </LiveCard>
         ))}
         {!pinned.length && (
           <div className="empty-live">
-            <Star size={24} />
-            {tr('点击混音器标题旁的星标，将通道固定到直播控台。')}
+            <Pin size={24} />
+            {tr('点击混音器标题旁的图钉，将通道固定到直播控台。')}
             <button onClick={() => patch({ liveView: false })}>{tr('返回路由画布')}</button>
           </div>
         )}
@@ -151,7 +293,20 @@ export function Live() {
 
 export function MiniBar() {
   const s = useStudio()
-  const pinned = s.scene.nodes.filter((n) => n.pinned && n.kind === 'mixer')
+  const pinned = orderedMixers(s.scene).filter((n) => n.pinned)
+  const list = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = list.current!
+    const wheel = (e: WheelEvent) => {
+      const id = e.target instanceof Element && e.target.closest<HTMLElement>('.mini-track')?.dataset.mixer
+      const delta = wheelDirection(e) * faderStep(e.shiftKey)
+      if (!id || !delta) return
+      e.preventDefault()
+      send('miniAction', { action: 'adjust', id, delta })
+    }
+    el.addEventListener('wheel', wheel, { passive: false })
+    return () => el.removeEventListener('wheel', wheel)
+  }, [])
   return (
     <div
       className={'minibar ' + (s.horizontal ? 'row' : '')}
@@ -165,22 +320,16 @@ export function MiniBar() {
         <AppWindow size={14} />
         {!s.horizontal && 'Kotoa'}
       </button>
-      <div className="mini-list">
+      <div className="mini-list" ref={list}>
         {pinned.map((n) => (
           <div
             key={n.id}
             className={'mini-track ' + (n.mute ? 'muted' : '')}
             style={tint(n.color)}
+            data-mixer={n.id}
             data-hint={nameOf(n)}
             data-hint-value={n.bypass ? tr('混音器直通') : dbText(n.db)}
-            data-hint-detail={tr('滚轮调节 · Shift 0.2 dB · Ctrl 0.05 dB')}
-            onWheel={(e) =>
-              send('miniAction', {
-                action: 'adjust',
-                id: n.id,
-                delta: -Math.sign(e.deltaY) * (e.ctrlKey ? 0.05 : e.shiftKey ? 0.2 : 1),
-              })
-            }
+            data-hint-detail={tr('滚轮调节 · 按住 Shift 微调 0.1 dB')}
           >
             <div className="mini-name">
               <MixerSwitch node={n} />

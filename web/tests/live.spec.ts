@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { expect, test, type Page } from '@playwright/test'
+import { newNode, template, type Scene } from '../src/model'
+
+const live = (p: Page) => p.getByText('直播控台', { exact: true }).click()
+const scene = (p: Page) => p.evaluate(() => JSON.parse(localStorage.getItem('kotoa.scenes.v1')!)[0] as Scene)
+
+test('a live drag commits once, preserves routing and survives reload', async ({ page: p }) => {
+  await p.goto('/')
+  await live(p)
+  const names = p.locator('.live-card .node-name')
+  const grips = p.locator('.live-grip')
+  const initial = ['人声', '音乐', '连麦人声', '直播母带', '耳机监听']
+  const moved = ['音乐', '连麦人声', '直播母带', '人声', '耳机监听']
+  await expect(names).toHaveText(initial)
+  const before = await scene(p)
+  const target = (await grips.nth(3).boundingBox())!
+  for (const cancel of [true, false]) {
+    await grips.first().hover()
+    await p.mouse.down()
+    await p.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 12 })
+    expect(await scene(p)).toEqual(before)
+    if (cancel) await p.keyboard.press('Escape')
+    await p.mouse.up()
+    await expect(names).toHaveText(cancel ? initial : moved)
+  }
+  const after = await scene(p)
+  expect(after.wires).toEqual(before.wires)
+  expect(after.nodes).toMatchObject(before.nodes)
+  await p.keyboard.press('Control+z')
+  await expect(names).toHaveText(initial)
+  await p.keyboard.press('Control+y')
+  await expect(names).toHaveText(moved)
+  await p.reload()
+  await live(p)
+  await expect(names).toHaveText(moved)
+})
+
+test('dragging near the edge scrolls to mixers beyond the viewport', async ({ page: p }) => {
+  const many = template()
+  for (let i = 1; i <= 4; i++) many.nodes.push(newNode('mixer', 'Bus ' + i))
+  await p.addInitScript((s) => localStorage.setItem('kotoa.scenes.v1', JSON.stringify([s])), many)
+  await p.setViewportSize({ width: 1016, height: 672 })
+  await p.goto('/')
+  await live(p)
+  const row = p.locator('.live-row')
+  const grips = row.locator('.live-grip')
+  const bounds = (await row.boundingBox())!
+  await expect(grips.last()).not.toBeInViewport()
+  await grips.first().hover()
+  await p.mouse.down()
+  await p.mouse.move(bounds.x + bounds.width - 4, bounds.y + 32, { steps: 8 })
+  await expect
+    .poll(() => row.evaluate((el) => el.scrollWidth - el.clientWidth - el.scrollLeft))
+    .toBeLessThan(2)
+  await p.mouse.up()
+  await expect(grips.last()).toHaveText('人声')
+  await expect(grips.last()).toBeInViewport({ ratio: 1 })
+})
+
+test('live mixer and empty state use the same pushpin as the canvas', async ({ page: p }) => {
+  await p.goto('/')
+  const pins = p.locator('.mixer-head .pin')
+  await expect(pins.locator('.lucide-pin')).toHaveCount(5)
+  await expect(p.locator('.inspector .pin .lucide-pin')).toBeVisible()
+  for (const pin of await pins.all()) await pin.click()
+  await live(p)
+  await expect(p.locator('.live-card')).toHaveCount(0)
+  await expect(p.locator('.empty-live .lucide-pin')).toBeVisible()
+  await expect(p.locator('.empty-live')).toContainText('图钉')
+})
+
+for (const [language, title, theme] of [
+  ['en', 'Live mixer', 'light'],
+  ['ja', 'ライブ卓', 'dark'],
+] as const) {
+  test(`keyboard moves only pinned mixers at minimum window size (${language}, ${theme})`, async ({
+    page: p,
+  }) => {
+    await p.setViewportSize({ width: 1016, height: 672 })
+    await p.emulateMedia({ colorScheme: theme })
+    await p.addInitScript((locale) => localStorage.setItem('kotoa.language', locale), language)
+    await p.goto('/')
+    await p.getByText(title, { exact: true }).click()
+    const names = p.locator('.live-card .node-name')
+    const initial = await names.allTextContents()
+    await p.evaluate(() => document.fonts.ready)
+    expect(await names.evaluateAll((els) => els.every((el) => el.scrollWidth <= el.clientWidth + 1))).toBe(
+      true,
+    )
+    await p.locator('.view-switch button').first().click()
+    await p.locator('[data-node=music] .pin').click()
+    await p.getByText(title, { exact: true }).click()
+    await expect(names).toHaveCount(4)
+    const [first, second, third, last] = await names.allTextContents()
+    const grips = p.locator('.live-grip')
+    await expect(grips.last()).toBeInViewport({ ratio: 1 })
+    await grips.nth(1).press('ArrowLeft')
+    await expect(names).toHaveText([second, first, third, last])
+    await expect(grips.first()).toBeFocused()
+    await p.keyboard.press('ArrowRight')
+    await expect(names).toHaveText([first, second, third, last])
+    await p.locator('.view-switch button').first().click()
+    await p.locator('[data-node=music] .pin').click()
+    await p.getByText(title, { exact: true }).click()
+    await expect(names).toHaveText(initial)
+  })
+}

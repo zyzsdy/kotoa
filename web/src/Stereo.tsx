@@ -2,6 +2,7 @@
 import { useEffect, useRef } from 'react'
 import { ArrowLeftRight, CircleSlash2 } from 'lucide-react'
 import { mini, send } from './bridge'
+import { wheelDirection } from './Controls'
 import { tr } from './i18n'
 import { nameOf, nodeOf, type Track } from './model'
 import { read, updateNode } from './studio'
@@ -42,8 +43,8 @@ function Knob({ node: n, control }: { node: Track; control: Dial }) {
   const direction = pan ? (v < 0 ? 'L ' : 'R ') : v < 0 ? '−' : '+'
   const value = v ? direction + Math.abs(v) + '%' : (pan ? tr('居中') : tr('原始宽度')) + ' 0%'
   const detail = [
-    pan ? tr('下调偏左，上调偏右') : tr('下调分离，上调合并'),
-    tr('拖动或滚轮 · Ctrl 微调 · 双击复位'),
+    pan ? tr('向左调节使声音偏左，向右调节使声音偏右') : tr('向左调节加宽声场，向右调节收窄声场'),
+    tr('拖动或滚轮 · 按住 Shift 微调 · 双击复位'),
   ].join('\n')
   const el = useRef<HTMLDivElement>(null)
   const drag = useRef<{ id: number; y: number; value: number; key: string } | null>(null)
@@ -53,7 +54,8 @@ function Knob({ node: n, control }: { node: Track; control: Dial }) {
       e.preventDefault()
       e.stopPropagation()
       const node = nodeOf(read().scene, id)
-      if (node && e.deltaY) changeDial(id, control, node[control] - Math.sign(e.deltaY) * (e.ctrlKey ? 1 : 5))
+      const direction = wheelDirection(e)
+      if (node && direction) changeDial(id, control, node[control] + direction * (e.shiftKey ? 1 : 5))
     }
     knob.addEventListener('wheel', wheel, { passive: false })
     return () => knob.removeEventListener('wheel', wheel)
@@ -82,7 +84,7 @@ function Knob({ node: n, control }: { node: Track; control: Dial }) {
       onPointerMove={(e) => {
         const d = drag.current
         if (!d || d.id !== e.pointerId) return
-        d.value = Math.max(-100, Math.min(100, d.value + (d.y - e.clientY) * (e.ctrlKey ? 0.2 : 1)))
+        d.value = Math.max(-100, Math.min(100, d.value + (d.y - e.clientY) * (e.shiftKey ? 0.2 : 1)))
         d.y = e.clientY
         changeDial(id, control, d.value, d.key)
       }}
@@ -91,7 +93,7 @@ function Knob({ node: n, control }: { node: Track; control: Dial }) {
       }}
       onDoubleClick={() => changeDial(id, control, 0, crypto.randomUUID())}
       onKeyDown={(e) => {
-        const step = e.ctrlKey ? 1 : 5
+        const step = e.shiftKey ? 1 : 5
         const values: Record<string, number> = {
           ArrowUp: v + step,
           ArrowRight: v + step,

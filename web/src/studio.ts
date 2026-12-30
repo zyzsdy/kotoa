@@ -12,6 +12,7 @@ import {
   newNode,
   newScene,
   nodeOf,
+  orderedMixers,
   removePlugin,
   rebind,
   nameOf,
@@ -338,6 +339,24 @@ export function setEffectParams(id: string, slot: string, changes: Record<string
 export function adjust(id: string, db: number, key = id) {
   const value = limitDb(db)
   if (nodeOf(state.scene, id)?.db !== value) updateNode(id, { db: value }, 'db-' + key)
+}
+export function moveLiveMixer(id: string, target: string) {
+  if (id === target) return
+  edit((scene) => {
+    const mixers = orderedMixers(scene)
+    const pinned = mixers.filter((n) => n.pinned)
+    const from = pinned.findIndex((n) => n.id === id)
+    const to = pinned.findIndex((n) => n.id === target)
+    if (from < 0 || to < 0) throw Error(tr('节点配置无效'))
+    const [moved] = pinned.splice(from, 1)
+    pinned.splice(to, 0, moved)
+    // Keep hidden mixers in their slots if they are pinned again.
+    let next = 0
+    mixers.forEach((n, i) => {
+      const track = n.pinned ? pinned[next++] : n
+      track.liveOrder = i
+    })
+  }, false)
 }
 export function bypass(id: string, slot?: string) {
   edit((s) => {

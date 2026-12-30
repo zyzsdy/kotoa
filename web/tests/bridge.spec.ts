@@ -746,12 +746,15 @@ test('aux menu binds to chosen bus and destination has no signal generator', asy
 test('mini-bar reflects the host and forwards fine/coarse gain changes without a second scene', async ({
   page: p,
 }) => {
+  await p.getByText('直播控台', { exact: true }).click()
+  await p.locator('.live-grip').nth(1).press('ArrowLeft')
   const scene = await p.evaluate(() => window.calls.at(-1)!.scene)
   await p.setViewportSize({ width: 88, height: 545 })
   await p.goto('/?mini')
   await expect.poll(() => p.evaluate(() => window.calls.map((c) => c.type))).toEqual(['miniReady'])
   await reply(p, { type: 'miniState', scene, panic: false, horizontal: false })
   const first = p.locator('.mini-track').first()
+  await expect(first.locator('.mini-name')).toHaveText('音乐')
   const fitsNames = () =>
     p
       .locator('.mini-name > b')
@@ -765,20 +768,22 @@ test('mini-bar reflects the host and forwards fine/coarse gain changes without a
   await p.keyboard.down('Control')
   await p.mouse.wheel(0, -120)
   await p.keyboard.up('Control')
+  await first.dispatchEvent('wheel', { shiftKey: true, deltaX: 120 })
   await expect
     .poll(() => p.evaluate(() => window.calls.filter((c) => c.type === 'miniAction')))
     .toEqual([
-      { type: 'miniAction', action: 'adjust', delta: -1, id: 'voice' },
-      { type: 'miniAction', action: 'adjust', delta: 0.2, id: 'voice' },
-      { type: 'miniAction', action: 'adjust', delta: 0.05, id: 'voice' },
+      { type: 'miniAction', action: 'adjust', delta: -1, id: 'music' },
+      { type: 'miniAction', action: 'adjust', delta: 0.1, id: 'music' },
+      { type: 'miniAction', action: 'adjust', delta: 1, id: 'music' },
+      { type: 'miniAction', action: 'adjust', delta: -0.1, id: 'music' },
     ])
   await first.locator('.mixer-switch').click()
   expect(await p.evaluate(() => window.calls.at(-1))).toEqual({
     type: 'miniAction',
     action: 'bypass',
-    id: 'voice',
+    id: 'music',
   })
-  scene.nodes.find((n) => n.id === 'voice')!.bypass = true
+  scene.nodes.find((n) => n.id === 'music')!.bypass = true
   await p.setViewportSize({ width: 895, height: 64 })
   await reply(p, { type: 'miniState', scene, panic: true, horizontal: true })
   await expect(first.locator('.mixer-switch')).toHaveAttribute('aria-pressed', 'false')
