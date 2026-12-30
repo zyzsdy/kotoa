@@ -44,7 +44,6 @@ import {
   isProcess,
   layoutText,
   nodeOf,
-  rateText,
   refs,
   type Track,
   type Device,
@@ -180,6 +179,7 @@ export function Meter({
 }) {
   const el = useRef<HTMLButtonElement>(null)
   const [clipped, setClipped] = useState(false)
+  const miniMeter = node.kind === 'mixer' && !scale && !floatingBar
   const count = horizontal ? (split ? 2 : 1) : node.bypass || node.pan ? 2 : node.channels
   useEffect(() => {
     const bars = el.current!.querySelectorAll<HTMLElement>('.meter-bar')
@@ -232,6 +232,15 @@ export function Meter({
     >
       {Array.from({ length: count }, (_, i) => (
         <span className="meter-bar" key={i}>
+          {miniMeter &&
+            meterTicks.map((db) => (
+              <span
+                className="meter-tick"
+                aria-hidden="true"
+                key={db}
+                style={{ [horizontal ? 'left' : 'bottom']: pct(db) + '%' }}
+              />
+            ))}
           <i />
           <b />
         </span>
@@ -405,9 +414,12 @@ export function Gain({ node: n }: { node: Track }) {
 }
 export function Format({ node: n }: { node: Track }) {
   return (
-    <button className="format" data-hint={tr('在检查器设置音频格式')} onClick={() => select([n.id])}>
-      {rateText(n.rate)} · {layoutText(n.channels)}
-      <ChevronDown size={10} />
+    <button
+      className="format"
+      {...iconHint(layoutText(n.channels) + ' · ' + tr('在检查器设置音频格式'))}
+      onClick={() => select([n.id])}
+    >
+      {n.channels === 2 ? 'S' : 'M'}
     </button>
   )
 }

@@ -87,8 +87,25 @@ it('upgrades old preset spacing once, retaining edited names, faders and custom 
   const saved = fixture(JSON.stringify([legacy])).scenes[0]
   expect(saved.nodes.find((n) => n.id === 'master')?.y).toBe(528)
   expect(saved.nodes.find((n) => n.id === 'monitor')?.y).toBe(814)
-  expect(saved.nodes.find((n) => n.id === 'music')).toEqual(music)
+  expect(saved.nodes.find((n) => n.id === 'music')).toEqual({ ...music, x: music.x + 16 })
   expect(saved.nodes.find((n) => n.id === 'usb')?.name).toBe('麦克风')
   expect(saved.nodes.find((n) => n.id === 'phones')?.name).toBe('Studio 2')
+  expect(fixture(JSON.stringify([saved])).scenes[0]).toEqual(saved)
+})
+
+it('keeps mixer centers fixed when opening saved wide cards and never shifts them twice', () => {
+  const scene = template()
+  scene.layoutVersion = 2
+  const music = scene.nodes.find((n) => n.id === 'music')!
+  music.detailedMeter = true
+  const master = scene.nodes.find((n) => n.id === 'master')!
+  master.x = -91
+  master.detailedMeter = false
+  const saved = fixture(JSON.stringify([scene])).scenes[0]
+  expect(saved.layoutVersion).toBe(3)
+  for (const n of scene.nodes) {
+    const x = n.kind === 'mixer' && !n.detailedMeter ? n.x + 16 : n.x
+    expect(saved.nodes.find((item) => item.id === n.id)).toEqual({ ...n, x })
+  }
   expect(fixture(JSON.stringify([saved])).scenes[0]).toEqual(saved)
 })

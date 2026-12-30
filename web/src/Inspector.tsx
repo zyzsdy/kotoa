@@ -2,6 +2,7 @@ import { tr, hostText } from './i18n'
 import { iconHint } from './Tooltip'
 import { AsioSetup } from './Asio'
 import { modeDescription } from './builtins'
+import { midX, size } from './geometry'
 import {
   ArrowRight,
   ChevronDown,
@@ -680,7 +681,10 @@ export function Inspector() {
                             aria-pressed={selected}
                             disabled={locked(s)}
                             onClick={() => {
-                              if (!selected) updateNode(n.id, { detailedMeter: detailed })
+                              if (selected) return
+                              // Keep main input and output jacks fixed while resizing.
+                              const x = midX(n) - size({ ...n, detailedMeter: detailed }).w / 2
+                              updateNode(n.id, { detailedMeter: detailed, x })
                             }}
                           >
                             {detailed ? tr('详细') : tr('迷你')}

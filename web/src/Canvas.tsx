@@ -540,6 +540,7 @@ export function Canvas() {
                 isPhysical(n.device) ? 'physical' : '',
                 n.bypass ? 'direct' : '',
                 n.compact ? 'compact' : '',
+                n.kind === 'mixer' && !n.detailedMeter ? 'mini-meter' : '',
                 s.selected.includes(n.id) ? 'selected' : '',
                 near ? 'near' : '',
                 dim ? 'dim' : highlight ? 'glow' : '',

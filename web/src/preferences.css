@@ -328,10 +328,6 @@ button.remove:hover:not(:disabled) {
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
-:lang(en) .format,
-:lang(ja) .format {
-  font-size: 10px;
-}
 :lang(en) .db {
   letter-spacing: -0.5px;
 }

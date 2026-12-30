@@ -11,7 +11,7 @@ import {
 } from './bridge'
 import { exportStorage, storageError } from './preferences'
 import { hostText, tr } from './i18n'
-import { arrange, freePlace, orderedMixers, snap } from './geometry'
+import { arrange, freePlace, orderedMixers, size, snap } from './geometry'
 import { restore, sceneKey } from './sceneStore'
 import {
   checkScene,
@@ -454,13 +454,17 @@ export function addNode(d?: Device, original?: Track) {
   const kind = d?.kind ?? original?.kind ?? 'mixer'
   const group = state.scene.nodes.filter((n) => n.kind === kind)
   const name = (original && nameOf(original)) || d?.name || tr('混音器 ') + (group.length + 1)
+  const firstX = kind === 'mixer' ? 112 : 96
+  const nextX = group.length
+    ? Math.max(...group.map((n) => n.x + (kind === 'mixer' ? size(n).w + 32 : 304)))
+    : firstX
   const n = newNode(kind, name, {
     device: original?.device || d?.id || '',
     deviceName: original?.deviceName || d?.name,
     color: original?.color || colors[group.length % 5],
     channels: original?.channels ?? 2,
     returnDevice: original?.returnDevice,
-    x: snap(original ? original.x + 256 : group.length ? Math.max(...group.map((n) => n.x)) + 304 : 96),
+    x: snap(original ? original.x + 256 : nextX),
     y: original?.y ?? (kind === 'source' ? 48 : kind === 'destination' ? 688 : 176),
   })
   freePlace(n, state.scene.nodes)

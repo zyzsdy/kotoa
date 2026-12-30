@@ -6,8 +6,9 @@ export const snap = (x: number) => Math.round(x / GRID) * GRID
 export const size = (n: Track) => {
   if (n.kind === 'source') return { w: 224, h: 84 }
   if (n.kind === 'destination') return { w: 260, h: 100 }
-  if (n.compact) return { w: 276, h: n.collapsed ? 116 : 146 + slotPitch * Math.max(0, n.slots.length - 1) }
-  return { w: 224, h: n.collapsed ? 218 : 302 + slotPitch * Math.max(0, n.slots.length - 2) }
+  const w = (n.compact ? 276 : 224) - (n.detailedMeter ? 0 : 2 * GRID)
+  if (n.compact) return { w, h: n.collapsed ? 116 : 146 + slotPitch * Math.max(0, n.slots.length - 1) }
+  return { w, h: n.collapsed ? 218 : 302 + slotPitch * Math.max(0, n.slots.length - 2) }
 }
 export const midX = (n: Track) => n.x + size(n).w / 2
 export const midY = (n: Track) => n.y + size(n).h / 2

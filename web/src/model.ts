@@ -255,7 +255,7 @@ export function newNode(kind: Kind, name: string, props: Partial<Track> = {}): T
   }
 }
 export function newScene(name: string): Scene {
-  return { id: uid(), name, backend: 'none', asioEnabled: false, layoutVersion: 2, nodes: [], wires: [] }
+  return { id: uid(), name, backend: 'none', asioEnabled: false, layoutVersion: 3, nodes: [], wires: [] }
 }
 export function template(call = true): Scene {
   const scene = newScene(call ? '日常连麦直播' : '单人游戏直播')
@@ -273,18 +273,18 @@ export function template(call = true): Scene {
   add('usb', 'source', '麦克风', 0, 96, 38, { device: 'unbound:input' })
   add('player', 'source', call ? '音乐播放器' : '游戏声音', 1, 416, 38, { device: 'unbound:process:1' })
   if (call) add('return', 'source', '腾讯会议声音', 2, 736, 38, { device: 'unbound:process:2' })
-  add('voice', 'mixer', '人声', 0, 96, 176, {
+  add('voice', 'mixer', '人声', 0, 112, 176, {
     channels: 1,
     slots: [slotFor(stock[0], 'gate'), slotFor(stock[1], 'voice-eq')],
   })
-  add('music', 'mixer', call ? '音乐' : '游戏', 1, 416, 176, {
+  add('music', 'mixer', call ? '音乐' : '游戏', 1, 432, 176, {
     rate: 44100,
     db: -8.5,
     slots: [slotFor(stock[2], 'compress')],
   })
-  if (call) add('call', 'mixer', '连麦人声', 2, 736, 176, { db: -2 })
-  add('master', 'mixer', '直播母带', 3, 220, 528, { compact: true, slots: [slotFor(stock[3], 'limit')] })
-  add('monitor', 'mixer', '耳机监听', 4, 624, 528, { compact: true, db: -4.5 })
+  if (call) add('call', 'mixer', '连麦人声', 2, 752, 176, { db: -2 })
+  add('master', 'mixer', '直播母带', 3, 236, 528, { compact: true, slots: [slotFor(stock[3], 'limit')] })
+  add('monitor', 'mixer', '耳机监听', 4, 640, 528, { compact: true, db: -4.5 })
   add('obs', 'destination', 'OBS 直播间', 3, 108, 734, { device: 'obs:1' })
   if (call)
     add('meeting', 'destination', '腾讯会议麦克风', 0, 438, 734, {

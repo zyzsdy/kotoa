@@ -111,7 +111,7 @@ function upgrade(scene: Scene) {
 
 // 0.2 used shorter vertical faders. Move only the two original lower
 // preset rows, leaving manually positioned nodes and user labels alone.
-function upgradeLayout(scene: Scene) {
+function upgradePresetRows(scene: Scene) {
   if (scene.layoutVersion !== undefined) return
   scene.layoutVersion = 2
   const preset = template(scene.nodes.some((n) => n.id === 'meeting' || n.id === 'return' || n.id === 'call'))
@@ -125,6 +125,16 @@ function upgradeLayout(scene: Scene) {
     if (original.name === n.name) n.preset = true
     if (original.y >= 528 && n.y === original.y - 56) n.y = original.y
   }
+}
+
+function upgradeLayout(scene: Scene) {
+  upgradePresetRows(scene)
+  if (scene.layoutVersion !== 2) return
+  // v2 stored the left edge of a full-width mixer. Keep its center and main jacks fixed.
+  for (const n of scene.nodes) {
+    if (n.kind === 'mixer' && !n.detailedMeter) n.x += 16
+  }
+  scene.layoutVersion = 3
 }
 
 // A damaged entry must not discard other scenes. Preserve the original bytes

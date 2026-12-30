@@ -147,6 +147,24 @@ describe('routing', () => {
 })
 
 describe('layout', () => {
+  it('packs mini mixers at their actual width and keeps preset cables centered', () => {
+    const preset = template()
+    for (const [from, to] of [
+      ['usb', 'voice'],
+      ['player', 'music'],
+      ['return', 'call'],
+    ]) {
+      expect(output(nodeOf(preset, from), 'post').x).toBe(input(nodeOf(preset, to)).x)
+    }
+    const scene = newScene('Meters')
+    scene.nodes = [newNode('mixer', 'A'), newNode('mixer', 'B', { compact: true, collapsed: true })]
+    arrange(scene)
+    const mini = bounds(scene.nodes)
+    for (const n of scene.nodes) n.detailedMeter = true
+    arrange(scene)
+    expect(bounds(scene.nodes)).toMatchObject({ w: mini.w + 64, h: mini.h })
+  })
+
   it('reads each canvas row left to right across different mixer heights and alignments', () => {
     const scene = newScene('Live')
     const full = newNode('mixer', 'Full', { x: 368, y: 32 })

@@ -99,10 +99,23 @@ test('canvas meters default to mini and save the selection per mixer, live meter
   await expect(mini).toHaveAttribute('aria-pressed', 'true')
   await expect(node(p, 'music').locator('.meter')).toHaveCSS('width', '17px')
   await expect(node(p, 'master').locator('.controls')).toHaveCSS('height', '52px')
+  const center = (id: string) =>
+    node(p, id).evaluate((el) => {
+      const style = getComputedStyle(el)
+      return parseFloat(style.left) + parseFloat(style.width) / 2
+    })
+  const musicX = await center('music')
+  const masterX = await center('master')
+  await expect(node(p, 'music')).toHaveCSS('width', '192px')
+  await expect(node(p, 'master')).toHaveCSS('width', '244px')
   await detailed.click()
+  await expect(node(p, 'music')).toHaveCSS('width', '224px')
+  expect(await center('music')).toBe(musicX)
   await node(p, 'master').locator('.node-name').click()
   await expect(mini).toHaveAttribute('aria-pressed', 'true')
   await detailed.click()
+  await expect(node(p, 'master')).toHaveCSS('width', '276px')
+  expect(await center('master')).toBe(masterX)
   await p.reload()
   await expect(detailed).toHaveAttribute('aria-pressed', 'true')
   const check = async (count: number) => {
@@ -124,6 +137,8 @@ test('canvas meters default to mini and save the selection per mixer, live meter
   }
   await check(2)
   await mini.click()
+  await expect(node(p, 'music')).toHaveCSS('width', '192px')
+  expect(await center('music')).toBe(musicX)
   await expect(node(p, 'music').locator('.meter-scale')).toHaveCount(0)
   await expect(node(p, 'master').locator('.meter-scale')).toHaveCount(1)
   await p.keyboard.press('Control+z')
@@ -134,6 +149,50 @@ test('canvas meters default to mini and save the selection per mixer, live meter
   await check(2)
   await node(p, 'usb').locator('.node-name').click()
   await expect(style).toHaveCount(0)
+})
+
+test('unlabelled mini ticks sit behind each channel fill in both orientations', async ({ page: p }) => {
+  await reply(p, {
+    type: 'meters',
+    cpu: 0,
+    drops: 0,
+    levels: [
+      ['music', -18, -36, false, 0, -30, -40],
+      ['master', -18, -36, false, 0, -30, -40],
+    ],
+  })
+  for (const id of ['music', 'master']) {
+    const meter = node(p, id).locator('.meter')
+    await expect(meter).toHaveText('')
+    const ticks = () =>
+      meter.locator('.meter-bar').evaluateAll((bars) =>
+        bars.map((bar) => {
+          const rect = bar.getBoundingClientRect()
+          const horizontal = rect.width > rect.height
+          return Array.from(bar.querySelectorAll('.meter-tick'), (tick) => {
+            const r = tick.getBoundingClientRect()
+            const x = r.left + r.width / 2
+            const y = r.top + r.height / 2
+            const fraction = horizontal ? (x - rect.left) / rect.width : (rect.bottom - y) / rect.height
+            const hit = document.elementFromPoint(x, y)
+            return [Math.round(fraction * 100), hit === tick ? 'tick' : hit?.localName]
+          })
+        }),
+      )
+    const left = [
+      [90, 'tick'],
+      [80, 'tick'],
+      [60, 'i'],
+      [20, 'i'],
+    ]
+    const right = [
+      [90, 'tick'],
+      [80, 'tick'],
+      [60, 'tick'],
+      [20, 'i'],
+    ]
+    await expect.poll(ticks).toEqual(id === 'music' ? [left, right] : [left])
+  }
 })
 
 test('clicking the red line on either mini meter clears just that mixer', async ({ page: p }) => {

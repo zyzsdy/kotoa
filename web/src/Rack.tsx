@@ -194,8 +194,8 @@ export function Mixer({ node: n, preview }: { node: Track; preview?: SlotPreview
       <div className="mixer-head">
         <MixerSwitch node={n} />
         <Name node={n} />
-        <Format node={n} />
         <i className="spacer" />
+        <Format node={n} />
         <Pin node={n} />
         <button
           className="collapse icon"
