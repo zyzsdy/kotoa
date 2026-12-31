@@ -11,9 +11,14 @@ import {
   hasSrc,
   impact,
   nodeOf,
+  sendLevel,
+  sendOpen,
+  sendPercent,
+  soloRoutes,
   tapName,
   trace,
   uid,
+  wireColor,
   type Point,
   type Scene,
   type Tap,
@@ -80,15 +85,27 @@ function paintOrder(scene: Scene) {
   }
   return plain.concat(labelled)
 }
-function WirePath({ scene, w, dim, on }: { scene: Scene; w: Wire; dim: boolean; on: boolean }) {
+function WirePath({
+  scene,
+  w,
+  dim,
+  on,
+  excluded,
+}: {
+  scene: Scene
+  w: Wire
+  dim: boolean
+  on: boolean
+  excluded: boolean
+}) {
   const s = useStudio()
   const a = nodeOf(scene, w.from),
     b = nodeOf(scene, w.to)
   const route = cable(scene, w)
   const src = hasSrc(a, b)
   const plugin = b.slots.find((p) => p.id === w.plugin)
-  const inactive = w.plugin && (b.bypass || plugin?.bypass || s.faults[w.plugin])
-  const color = inactive ? '#687387' : w.plugin ? '#F59E0B' : w.tap !== 'post' ? '#2DD4BF' : a.color
+  const inactive = w.plugin && (b.bypass || plugin?.bypass || s.faults[w.plugin] || !sendOpen(scene, w))
+  const color = inactive ? '#687387' : wireColor(w, a)
   const tag = w.plugin
     ? inactive
       ? tr('侧链暂停')
@@ -107,7 +124,12 @@ function WirePath({ scene, w, dim, on }: { scene: Scene; w: Wire; dim: boolean; 
     ' · ' +
     tapName(a, w.tap) +
     (w.plugin ? tr(' · 侧链') : '') +
-    (src ? ' · ' + conversion(a, b) : '')
+    (src ? ' · ' + conversion(a, b) : '') +
+    ' · ' +
+    tr('发送量') +
+    ' ' +
+    sendPercent(w) +
+    '%'
   const open = (e: React.MouseEvent) => {
     e.stopPropagation()
     select([], w.id)
@@ -119,6 +141,7 @@ function WirePath({ scene, w, dim, on }: { scene: Scene; w: Wire; dim: boolean; 
       className={'cable ' + (dim ? 'dim ' : '') + (on ? 'glow ' : '') + (s.wire === w.id ? 'selected' : '')}
       data-wire={w.id}
       {...iconHint(description)}
+      data-hint-detail={excluded ? tr('独奏中，此路暂停发送') : undefined}
       style={tint(color)}
       onClick={open}
       onContextMenu={(e) => {
@@ -127,7 +150,12 @@ function WirePath({ scene, w, dim, on }: { scene: Scene; w: Wire; dim: boolean; 
       }}
     >
       <path className="wire-hit" d={route.d} />
-      <path className="wire" d={route.d} strokeDasharray={w.plugin ? '6 4' : undefined} />
+      <path
+        className="wire"
+        d={route.d}
+        opacity={0.35 + (dim ? 0.1 : 0.65) * sendLevel(w)}
+        strokeDasharray={w.plugin ? '6 4' : undefined}
+      />
       {tag && (
         <g className="wire-badge" transform={`translate(${route.x},${route.y})`}>
           <rect x={-width / 2} y={-10} width={width} height="20" rx="10" />
@@ -157,39 +185,47 @@ function Empty() {
   )
 }
 
-function TraceBar({ scene, target }: { scene: Scene; target: string }) {
+function TraceBar({
+  scene,
+  target,
+  highlight,
+}: {
+  scene: Scene
+  target: string
+  highlight: ReturnType<typeof trace> | ReturnType<typeof impact>
+}) {
   const s = useStudio()
   const dest = nodeOf(scene, target)
-  const unavailable = new Set(
-    scene.nodes.filter((n) => guardState(s, n) !== 'online' && n.device).map((n) => n.device),
-  )
-  const info = trace(scene, target, s.faults, unavailable)
-  const outputs = s.impact ? impact(scene, s.impact).nodes : null
+  const info = 'heard' in highlight ? highlight : null
   const label = s.panic
     ? tr('总静音中')
-    : info.heard.length
+    : info?.heard.length
       ? tr('{0} 个来源（{1}）', info.heard.length, info.heard.map(nameOf).join(tr('、')))
       : tr('当前无可听来源')
-  const routes = info.sources.map((n) => nameOf(n)).join(tr('、'))
+  const echo = !info?.echo
+    ? tr('　✓ 未混入连麦回传')
+    : info.echoAudible && !s.panic
+      ? tr('　⚠ 连麦声音正流向会议麦克风')
+      : '　' + tr('⚠ 连麦回传已接入，当前无声')
   return (
-    <div className={'trace-bar ' + (info.echo ? 'echo' : '')}>
+    <div className={'trace-bar ' + (info?.echo ? 'echo' : '')}>
       <ScanLine size={17} />
-      {outputs ? (
+      {!info ? (
         <span>
           {tr('受影响的目的地')}　
           {scene.nodes
-            .filter((n) => outputs.has(n.id) && n.kind === 'destination')
+            .filter((n) => highlight.nodes.has(n.id) && n.kind === 'destination')
             .map((n) => nameOf(n))
             .join(tr('、')) || tr('无')}
         </span>
       ) : (
-        <span data-hint={tr('主路来源　') + routes}>
+        <span data-hint={tr('主路来源　') + info.sources.map(nameOf).join(tr('、'))}>
           <b>{tr('正在溯源「{0}」', dest ? nameOf(dest) : '')}</b> · {label}
-          {dest?.returnDevice && (info.echo ? tr('　⚠ 连麦声音正流向会议麦克风') : tr('　✓ 未混入连麦回传'))}
+          {dest?.returnDevice && echo}
         </span>
       )}
       <button onClick={exitHighlight}>
-        {outputs ? tr('退出高亮') : tr('退出溯源')}
+        {info ? tr('退出溯源') : tr('退出高亮')}
         <X size={12} />
       </button>
     </div>
@@ -230,7 +266,18 @@ export function Canvas() {
           }
         : s.scene
   const target = (alt && hover) || s.trace
-  const highlight = target ? trace(scene, target, s.faults) : s.impact ? impact(scene, s.impact) : null
+  const solo = soloRoutes(scene)
+  const highlight = target
+    ? trace(
+        scene,
+        target,
+        s.faults,
+        new Set(scene.nodes.filter((n) => n.device && guardState(s, n) !== 'online').map((n) => n.device)),
+        solo,
+      )
+    : s.impact
+      ? impact(scene, s.impact)
+      : null
   const red = (drag?.type === 'link' && drag.loop) || s.bad
   const disabled = locked(s)
   const project = (p: Point): Point => {
@@ -513,6 +560,7 @@ export function Canvas() {
               key={w.id}
               scene={scene}
               w={w}
+              excluded={solo.excluded.has(w.id)}
               dim={!!highlight && !highlight.wires.has(w.id)}
               on={!!highlight?.wires.has(w.id)}
             />
@@ -533,6 +581,7 @@ export function Canvas() {
             <div
               key={n.id}
               data-node={n.id}
+              data-solo-excluded={solo.isolated.has(n.id) || undefined}
               className={[
                 'node',
                 n.kind,
@@ -574,7 +623,7 @@ export function Canvas() {
         )}
       </div>
       {!scene.nodes.length && <Empty />}
-      {(target || s.impact) && <TraceBar scene={scene} target={target} />}
+      {highlight && <TraceBar scene={scene} target={target} highlight={highlight} />}
       <div className="zoom">
         <button {...iconHint(tr('缩小'))} onClick={() => zoomAt(1 / 1.15)}>
           <Minus size={13} />

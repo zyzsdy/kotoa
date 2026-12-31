@@ -155,11 +155,13 @@ button.live-grip {
   font-size: 9px;
   line-height: 13px;
 }
-.live-card .mute {
+.live-card .mute-solo {
   height: 62px;
-  border-radius: 13px;
-  font-size: 15px;
   margin-top: 4px;
+}
+.live-card .mute-solo button {
+  border-radius: 13px;
+  font-size: 18px;
 }
 .live-card .db {
   font-size: 20px;
@@ -323,17 +325,13 @@ button.live-grip {
   height: 5px;
   right: 0;
 }
-.mini-track .mute {
+.mini-track .mute-solo {
   height: 28px;
-  border-radius: 6px;
-  margin: 0;
-  padding: 0 2px;
-  font-size: 11px;
-  background: light-dark(#d5dfeb, #283344);
+  gap: 4px;
 }
-.mini-track .mute.active {
-  background: light-dark(#ffecef, #4b1920);
-  border-color: var(--danger);
+.mini-track .mute-solo button {
+  border-radius: 6px;
+  font-size: 12px;
 }
 .minibar.row,
 .row .mini-list,
@@ -348,9 +346,8 @@ button.live-grip {
 .row .mini-track {
   padding: 4px 7px;
 }
-.row .mini-track .mute {
-  width: auto;
-  min-width: 34px;
+.row .mini-track .mute-solo {
+  width: 50px;
 }
 .row .mini-track .meter {
   width: 25px;

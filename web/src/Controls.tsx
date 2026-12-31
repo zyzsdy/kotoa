@@ -381,26 +381,32 @@ export function Fader({
     </div>
   )
 }
-export function Mute({
-  node: n,
-  large = false,
-  small = false,
-}: {
-  node: Track
-  large?: boolean
-  small?: boolean
-}) {
+export function MuteSolo({ node: n }: { node: Track }) {
+  const toggle = (action: 'mute' | 'solo') =>
+    floatingBar ? send('miniAction', { action, id: n.id }) : updateNode(n.id, { [action]: !n[action] })
   return (
-    <button
-      aria-label={nameOf(n) + (n.mute ? tr(' 取消静音') : tr(' 静音'))}
-      aria-pressed={n.mute}
-      onContextMenu={shortcutMenu({ node: n.id, key: 'mute' })}
-      className={'mute ' + (n.mute ? 'active ' : '') + (large ? 'big' : '')}
-      onClick={() => updateNode(n.id, { mute: !n.mute })}
-    >
-      {!small && (n.mute ? <VolumeX size={large ? 19 : 15} /> : <Volume2 size={large ? 19 : 15} />)}
-      {n.mute ? tr('已静音') : tr('静音')}
-    </button>
+    <div className="mute-solo">
+      <button
+        {...iconHint(nameOf(n) + (n.mute ? tr(' 取消静音') : tr(' 静音')))}
+        data-hint-detail={tr('仅影响推子后连线')}
+        aria-pressed={n.mute}
+        onContextMenu={shortcutMenu({ node: n.id, key: 'mute' })}
+        className={'mute' + (n.mute ? ' active' : '')}
+        onClick={() => toggle('mute')}
+      >
+        M
+      </button>
+      <button
+        {...iconHint(nameOf(n) + ' ' + (n.solo ? tr('取消独奏') : tr('独奏')))}
+        data-hint-detail={tr('可同时独奏多路，影响所有输出，包括直播和会议。')}
+        aria-pressed={!!n.solo}
+        onContextMenu={shortcutMenu({ node: n.id, key: 'solo' })}
+        className={'solo' + (n.solo ? ' active' : '')}
+        onClick={() => toggle('solo')}
+      >
+        S
+      </button>
+    </div>
   )
 }
 export function Gain({ node: n }: { node: Track }) {

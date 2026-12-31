@@ -584,7 +584,11 @@ export function Menus() {
           ? trigger.top - h - 5
           : trigger.bottom + 5
         : m.y
-      node.style.left = Math.max(8, Math.min(x, innerWidth - w - 8)) + 'px'
+      const right =
+        m.kind === 'wire'
+          ? (document.querySelector('.inspector')?.getBoundingClientRect().left ?? innerWidth)
+          : innerWidth
+      node.style.left = Math.max(8, Math.min(x, right - w - 8)) + 'px'
       node.style.top = Math.max(8, Math.min(y, innerHeight - h - 8)) + 'px'
     }
     position()
@@ -640,7 +644,7 @@ export function Menus() {
           w && (
             <>
               <h3>{tr('连线取点位置')}</h3>
-              <WireOptions wire={w} />
+              <WireOptions wire={w} quick />
             </>
           )
         )

@@ -151,6 +151,31 @@ test('canvas meters default to mini and save the selection per mixer, live meter
   await expect(style).toHaveCount(0)
 })
 
+test('host rejection restores send amount, cable opacity and solo without touching mute', async ({
+  page: p,
+}) => {
+  const slider = p.locator('[data-send=music-master] input[type=range]')
+  const line = p.locator('[data-wire=music-master] .wire')
+  await slider.press('Home')
+  await expect(line).toHaveCSS('opacity', '0.35')
+  await p.evaluate(() => (window.rejectNext = true))
+  await slider.press('End')
+  await expect(p.getByRole('status')).toContainText('宿主拒绝')
+  await expect(slider).toHaveValue('0')
+  await expect(line).toHaveCSS('opacity', '0.35')
+  await reply(p, { type: 'miniAction', action: 'mute', id: 'voice' })
+  await reply(p, { type: 'miniAction', action: 'solo', id: 'music' })
+  const solo = node(p, 'music').locator('.solo')
+  await expect(solo).toHaveAttribute('aria-pressed', 'true')
+  await p.evaluate(() => (window.rejectNext = true))
+  await solo.click()
+  await expect(solo).toHaveAttribute('aria-pressed', 'true')
+  await expect(node(p, 'voice').locator('.mute')).toHaveAttribute('aria-pressed', 'true')
+  await p.reload()
+  await expect(slider).toHaveValue('0')
+  await expect(solo).toHaveAttribute('aria-pressed', 'true')
+})
+
 test('unlabelled mini ticks sit behind each channel fill in both orientations', async ({ page: p }) => {
   await reply(p, {
     type: 'meters',
@@ -952,6 +977,7 @@ test('mixer controls, physical formats and parameter panels fit all locales and 
   await p.locator('.effect-choice').filter({ hasText: '单声道合并' }).click()
   await node(p, 'music').locator('[data-dial=width]').press('Home')
   await node(p, 'voice').locator('[data-dial=pan]').press('End')
+  await node(p, 'voice').locator('.solo').click()
   const overflow = (selector: string) =>
     p
       .locator(selector)
@@ -968,13 +994,17 @@ test('mixer controls, physical formats and parameter panels fit all locales and 
       await p.locator('.close-settings').click()
       await node(p, 'music').locator('.node-name').click()
       await expect(p.locator('.inspect-plugin .sidechain-status')).toBeVisible()
-      const panel = '.inspector, .inspect-plugin, .sidechain-status'
+      const panel =
+        '.inspector, .inspect-plugin, .sidechain-status, .send-row, .send-target, .parameter, .param-number'
       expect.soft(await overflow(panel), lang + ' ' + theme).toEqual([])
+      await expect(p.locator('footer .solo-clear')).toBeInViewport({ ratio: 1 })
+      await node(p, 'voice').locator('.node-name').click()
+      expect.soft(await overflow(panel), lang + ' ' + theme + ' sidechain').toEqual([])
       await node(p, 'usb').locator('.node-name').click()
       await expect(p.locator('.hardware-format')).toContainText('44.1 kHz')
       await expect(node(p, 'usb').locator('[data-mode=auto]')).toContainText('2ch')
       const cards =
-        '.hardware-format,.hardware-format .setting,.channel-picker,.device-channels,.device-channels button,.mixer-head,.controls,.primary-gain,.stereo-controls,.dial-face,.stereo-controls button'
+        '.hardware-format,.hardware-format .setting,.channel-picker,.device-channels,.device-channels button,.mixer-head,.controls,.primary-gain,.stereo-controls,.dial-face,.stereo-controls button,.mute-solo,.mute-solo button'
       expect.soft(await overflow(cards), lang + ' ' + theme).toEqual([])
       await node(p, 'voice').locator('[data-dial=pan]').hover()
       await expect(p.getByRole('tooltip')).toBeInViewport({ ratio: 1 })
@@ -986,7 +1016,7 @@ test('mixer controls, physical formats and parameter panels fit all locales and 
         expect
           .soft(
             await overflow(
-              '.effect-param,.mono-options,.mono-options button,.effect-actions,.popover.settings,.effect-settings,.effect-actions button',
+              '.parameter,.mono-options,.mono-options button,.effect-actions,.popover.settings,.effect-settings,.effect-actions button',
             ),
             lang + ' ' + theme + ' ' + id,
           )
@@ -1072,6 +1102,12 @@ test('aux menu binds to chosen bus and destination has no signal generator', asy
   expect(await p.evaluate(() => window.calls.at(-1)?.scene.wires.at(-1)?.bus)).toBe(2)
   await expect(p.locator('.wire-badge').filter({ hasText: '侧链 · Aux 2' })).toHaveCount(1)
   await expect(p.locator('.wire-options')).toContainText('请在插件窗口中确认已选择外部侧链输入。')
+  await node(p, 'voice').locator('.node-name').click()
+  await expect(p.locator('.send-row.side .send-target')).toHaveText([
+    /1\. 侧链压缩器 · Aux In 1/,
+    /2\. Dual Bus · B/,
+  ])
+  await expect(p.getByRole('slider', { name: /发送量.*Dual Bus · B/ })).toHaveValue('100')
   await node(p, 'music').locator('.node-name').click()
   await expect(status).toHaveText(['侧链已连接'])
   await p.keyboard.press('Control+z')
@@ -1123,10 +1159,26 @@ test('mini-bar reflects the host and forwards fine/coarse gain changes without a
     action: 'bypass',
     id: 'music',
   })
+  await expect(first.locator('.mute-solo button')).toHaveText(['M', 'S'])
+  await first.locator('.solo').click()
+  expect(await p.evaluate(() => window.calls.at(-1))).toEqual({
+    type: 'miniAction',
+    action: 'solo',
+    id: 'music',
+  })
+  await expect(first.locator('.solo')).toHaveAttribute('aria-pressed', 'false')
+  scene.nodes.find((n) => n.id === 'music')!.solo = true
   scene.nodes.find((n) => n.id === 'music')!.bypass = true
   await p.setViewportSize({ width: 895, height: 64 })
   await reply(p, { type: 'miniState', scene, panic: true, horizontal: true })
   await expect(first.locator('.mixer-switch')).toHaveAttribute('aria-pressed', 'false')
+  await expect(first.locator('.solo')).toHaveAttribute('aria-pressed', 'true')
+  await first.locator('.mute').click()
+  expect(await p.evaluate(() => window.calls.at(-1))).toEqual({
+    type: 'miniAction',
+    action: 'mute',
+    id: 'music',
+  })
   expect(await fitsNames()).toBe(true)
   await expect(p.locator('.minibar')).toHaveClass(/row/)
   await expect(p.locator('.panic')).toBeInViewport({ ratio: 1 })

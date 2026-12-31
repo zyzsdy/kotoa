@@ -66,6 +66,30 @@ test('toggle, manual edit, restart, collision and scoped PTT release', async ({ 
   await mute(p, 'usb').click({ button: 'right' })
   await expect(p.getByLabel('动作目标')).toHaveValue(targetId({ key: 'mute', node: 'usb' }))
 })
+test('temporary solo via S context menu survives a send edit without persisting the hold', async ({
+  page: p,
+}) => {
+  await p.goto('/')
+  const solo = p.locator('[data-node=music] .solo')
+  await solo.click({ button: 'right' })
+  await expect(p.getByLabel('动作目标')).toHaveValue(targetId({ key: 'solo', node: 'music' }))
+  await p.getByRole('combobox', { name: '触发方式', exact: true }).selectOption('hold')
+  await record(p, 'F7')
+  await button(p, '保存').click()
+  await close(p)
+  await p.keyboard.down('F7')
+  await expect(solo).toHaveAttribute('aria-pressed', 'true')
+  await p.locator('[data-send=music-monitor] input[type=range]').press('Home')
+  await expect(solo).toHaveAttribute('aria-pressed', 'true')
+  const scene = await saved(p)
+  expect(scene.nodes.some((n) => n.solo)).toBe(false)
+  expect(scene.wires.find((w) => w.id === 'music-monitor')!.sendLevel).toBe(0)
+  await p.locator('.solo-clear').click()
+  await expect(p.getByRole('status')).toContainText('松开快捷键')
+  await p.keyboard.up('F7')
+  await expect(solo).toHaveAttribute('aria-pressed', 'false')
+})
+
 test('context target, gamepad chord, OSC, multi-action cycle and one undo', async ({ page: p }) => {
   await p.goto('/')
   await mute(p, 'music').click({ button: 'right' })

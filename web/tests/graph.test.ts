@@ -13,6 +13,8 @@ import {
   stock,
   template,
   rebind,
+  sendLevel,
+  soloRoutes,
   virtualDevices,
   trace,
   type Wire,
@@ -20,6 +22,60 @@ import {
 import { align, arrange, bounds, cable, input, magnet, orderedMixers, output, size } from '../src/geometry'
 
 describe('routing', () => {
+  it('solos the main signal through downstream buses without leaking other inputs or sidechains', () => {
+    const scene = template()
+    const voice = nodeOf(scene, 'voice')
+    const music = nodeOf(scene, 'music')
+    const heard = (id: string) =>
+      trace(scene, id)
+        .heard.map((n) => n.id)
+        .sort()
+    scene.wires.push({ id: 'parallel', from: 'usb', to: 'obs', tap: 'post' })
+    voice.solo = true
+    expect(heard('obs')).toEqual(['usb'])
+    expect(heard('phones')).toEqual([])
+    expect(heard('meeting')).toEqual(['usb'])
+    expect(soloRoutes(scene).excluded.has('parallel')).toBe(true)
+    expect(soloRoutes(scene).isolated).toEqual(new Set(['music', 'call', 'monitor']))
+    music.solo = true
+    expect(heard('obs')).toEqual(['player', 'usb'])
+    expect(heard('phones')).toEqual(['player'])
+    voice.solo = false
+    expect(heard('obs')).toEqual(['player'])
+    expect(heard('meeting')).toEqual([])
+    expect(trace(scene, 'obs').wires.has('voice-music')).toBe(true)
+    music.mute = true
+    expect(heard('obs')).toEqual([])
+    expect(heard('phones')).toEqual(['player'])
+    music.mute = music.solo = false
+    nodeOf(scene, 'master').solo = true
+    expect(heard('obs')).toEqual(['player', 'return', 'usb'])
+    expect(heard('meeting')).toEqual([])
+    expect(heard('phones')).toEqual([])
+    nodeOf(scene, 'master').solo = false
+    expect(soloRoutes(scene).excluded.size).toBe(0)
+    expect(heard('phones')).toEqual(['player', 'return'])
+  })
+
+  it('keeps silent sends connected, tracing main and sidechain levels independently', () => {
+    const scene = template()
+    const wire = (id: string) => scene.wires.find((w) => w.id === id)!
+    expect(scene.wires.every((w) => sendLevel(w) === 1)).toBe(true)
+    wire('voice-master').sendLevel = 0
+    wire('voice-meeting').sendLevel = 0.01
+    checkScene(scene)
+    expect(trace(scene, 'obs').heard.map((n) => n.id)).not.toContain('usb')
+    expect(trace(scene, 'obs').wires.has('voice-music')).toBe(true)
+    expect(trace(scene, 'meeting').heard.map((n) => n.id)).toEqual(['usb'])
+    wire('voice-music').sendLevel = 0
+    expect(trace(scene, 'obs').wires.has('voice-music')).toBe(false)
+    expect(feedbackPath(scene, 'music', 'voice')).toBeTruthy()
+    wire('voice-master').sendLevel = 1
+    expect(trace(scene, 'obs').heard.map((n) => n.id)).toContain('usb')
+    scene.wires.push({ ...wire('voice-master'), id: 'duplicate', sendLevel: 0.25 })
+    expect(() => checkScene(scene)).toThrow('相同连线')
+  })
+
   it('scopes exclusive periods to a single WASAPI endpoint, including repeated references', () => {
     const scene = template()
     expect(scene.wasapiExclusive).toBeUndefined()

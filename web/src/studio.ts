@@ -27,6 +27,7 @@ import {
   removePlugin,
   rebind,
   nameOf,
+  sendLevel,
   slotFor,
   template,
   virtualDevices,
@@ -370,7 +371,17 @@ export function edit(change: (scene: Scene) => void, structural = true, key?: st
   apply(scene)
   return true
 }
-const liveControls = new Set(['db', 'mute', 'pan', 'width', 'swap', 'invert', 'bypass', 'channelMode'])
+const liveControls = new Set([
+  'db',
+  'mute',
+  'solo',
+  'pan',
+  'width',
+  'swap',
+  'invert',
+  'bypass',
+  'channelMode',
+])
 export function updateNode(id: string, changes: Partial<Track>, key?: string) {
   if (
     'mute' in changes &&
@@ -381,6 +392,24 @@ export function updateNode(id: string, changes: Partial<Track>, key?: string) {
   }
   const structural = Object.keys(changes).some((k) => !liveControls.has(k))
   return edit((s) => Object.assign(nodeOf(s, id), changes), structural, key)
+}
+export function clearSolo() {
+  if (state.scene.nodes.some((n) => n.solo))
+    edit((scene) => {
+      for (const n of scene.nodes) if (n.solo) n.solo = false
+    }, false)
+  if (read().scene.nodes.some((n) => n.solo)) notify(tr('松开快捷键即可结束临时独奏'))
+}
+export function setSendLevel(id: string, percent: number) {
+  const wire = state.scene.wires.find((w) => w.id === id)
+  if (!wire || sendLevel(wire) === percent / 100) return
+  edit(
+    (scene) => {
+      scene.wires.find((w) => w.id === id)!.sendLevel = percent / 100
+    },
+    false,
+    'send-' + id,
+  )
 }
 export function setEffectParams(id: string, slot: string, changes: Record<string, number>, key?: string) {
   return edit(
@@ -773,6 +802,7 @@ function receive(msg: HostMessage) {
       }
       const n = msg.id && nodeOf(state.scene, msg.id)
       if (n && msg.action === 'mute') updateNode(n.id, { mute: !n.mute })
+      if (n && n.kind === 'mixer' && msg.action === 'solo') updateNode(n.id, { solo: !n.solo })
       if (n && n.kind === 'mixer' && msg.action === 'bypass') updateNode(n.id, { bypass: !n.bypass })
       if (n && msg.action === 'adjust') adjust(n.id, n.db + (msg.delta || 0))
       return

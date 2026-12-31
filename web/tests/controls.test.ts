@@ -8,6 +8,7 @@ import {
   mixerDefaults,
   nodeOf,
   rebind,
+  sendLevel,
   slotFor,
   stock,
   supportsChannels,
@@ -49,6 +50,29 @@ it('rounds fader edits to tenths without changing saved gains when loading a sce
   expect(limitDb(3.44)).toBe(3.4)
   expect(limitDb(-60.1)).toBe(-60)
   expect(limitDb(12.1)).toBe(12)
+})
+
+it('restores solo and send levels without altering older scenes or accepting corrupt controls', () => {
+  const scene = template()
+  for (const n of scene.nodes) delete n.solo
+  const old = restore(scene)
+  expect(old.warning).toBe('')
+  expect(old.saved.nodes.some((n) => n.solo)).toBe(false)
+  expect(old.saved.wires.every((w) => sendLevel(w) === 1)).toBe(true)
+  nodeOf(scene, 'voice').solo = true
+  scene.wires[0].sendLevel = 0
+  scene.wires[1].sendLevel = 0.75
+  expect(restore(scene).saved).toEqual(scene)
+  for (const value of [-0.01, 1.01, null, false, '0.5', Infinity, NaN]) {
+    Object.assign(scene.wires[0], { sendLevel: value })
+    expect(() => checkScene(scene)).toThrow('发送量')
+    const { writes, raw, warning } = restore(scene)
+    expect(warning).toContain('无法读取')
+    expect([...writes.values()]).toEqual([raw])
+  }
+  delete scene.wires[0].sendLevel
+  nodeOf(scene, 'usb').solo = true
+  expect(() => checkScene(scene)).toThrow('独奏')
 })
 
 it('upgrades legacy microphones without folding a one-sided signal before the user can select L or R', () => {
@@ -146,6 +170,8 @@ it('validates each builtin and rejects invalid controls or damaged parameters', 
     { swap: 1 },
     { invert: null },
     { bypass: 'false' },
+    { solo: 1 },
+    { solo: null },
     { liveOrder: -1 },
     { liveOrder: 1.5 },
     { liveOrder: '2' },

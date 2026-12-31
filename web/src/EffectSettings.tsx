@@ -1,15 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useState } from 'react'
+import { Parameter } from './Parameter'
 import { Check, Power, RotateCcw, X } from 'lucide-react'
-import {
-  channelModes,
-  defaultParams,
-  eqResponse,
-  modeName,
-  paramSpecs,
-  type BuiltinParams,
-  type ParamSpec,
-} from './builtins'
+import { channelModes, defaultParams, eqResponse, modeName, paramSpecs, type BuiltinParams } from './builtins'
 import { tr, hostText } from './i18n'
 import { iconHint } from './Tooltip'
 import { formatOf, localFault, nameOf, type Slot, type Track } from './model'
@@ -43,70 +35,6 @@ function EqualizerCurve({ params, rate }: { params: BuiltinParams; rate: number 
       ))}
       <polyline points={line} stroke="var(--accent)" strokeWidth="2" strokeLinejoin="round" fill="none" />
     </svg>
-  )
-}
-
-function Parameter({
-  spec,
-  value,
-  change,
-}: {
-  spec: ParamSpec
-  value: number
-  change: (value: number) => void
-}) {
-  const { min, max, step, unit, key } = spec
-  const label = spec.label()
-  const [draft, setDraft] = useState<string>()
-  const set = (v: number) => {
-    const next = Math.min(max, Math.max(min, Number((Math.round(v / step) * step).toFixed(2))))
-    if (next !== value) change(next)
-  }
-  return (
-    <div className="effect-param" data-param={key}>
-      <label>
-        <span>{label}</span>
-        <input
-          type="range"
-          aria-label={label}
-          min={min}
-          max={max}
-          step={step}
-          value={value}
-          aria-valuetext={value + ' ' + unit}
-          onChange={(e) => set(e.currentTarget.valueAsNumber)}
-          onDoubleClick={() => set(spec.initial)}
-          data-hint={label}
-          data-hint-value={value + ' ' + unit}
-          data-hint-detail={tr('双击复位')}
-        />
-      </label>
-      <div className="param-number">
-        <input
-          type="number"
-          min={min}
-          max={max}
-          step={step}
-          aria-label={label + ' (' + unit + ')'}
-          value={draft ?? value}
-          onFocus={(e) => e.currentTarget.select()}
-          onChange={(e) => setDraft(e.currentTarget.value)}
-          onBlur={(e) => {
-            const next = e.currentTarget.valueAsNumber
-            if (Number.isFinite(next)) set(next)
-            setDraft(undefined)
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') e.currentTarget.blur()
-            if (e.key === 'Escape') {
-              e.stopPropagation()
-              setDraft(undefined)
-            }
-          }}
-        />
-        <span>{unit}</span>
-      </div>
-    </div>
   )
 }
 

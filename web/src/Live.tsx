@@ -12,12 +12,32 @@ import {
 } from 'lucide-react'
 import { send, subscribeMeters } from './bridge'
 import { orderedMixers } from './geometry'
-import { nameOf, dbText, disabledReason, localFault, outgoing, trace, type Track } from './model'
-import { Fader, faderStep, Gain, guardState, Meter, Mute, Resume, tint, wheelDirection } from './Controls'
+import {
+  nameOf,
+  dbText,
+  disabledReason,
+  localFault,
+  outgoing,
+  sendOpen,
+  soloRoutes,
+  trace,
+  type Track,
+} from './model'
+import { Fader, faderStep, Gain, guardState, Meter, MuteSolo, Resume, tint, wheelDirection } from './Controls'
 import { bypass, moveLiveMixer, patch, toggleTrace, useStudio } from './studio'
 import { MixerSwitch } from './Stereo'
 
-function LiveCard({ n, destinations, children }: { n: Track; destinations: string[]; children: ReactNode }) {
+function LiveCard({
+  n,
+  destinations,
+  isolated,
+  children,
+}: {
+  n: Track
+  destinations: string[]
+  isolated: boolean
+  children: ReactNode
+}) {
   const s = useStudio()
   const [gr, setGr] = useState(0)
   const last = useRef(0)
@@ -33,8 +53,12 @@ function LiveCard({ n, destinations, children }: { n: Track; destinations: strin
   )
   const failed = n.slots.filter((p) => s.faults[p.id] || localFault(p, n))
   const enabled = n.slots.filter((p) => !p.bypass && !failed.includes(p))
-  const sidechain = s.scene.wires.some((w) => w.plugin && w.to === n.id)
-  const duck = !n.bypass && gr <= -1 && sidechain
+  const duck =
+    !n.bypass &&
+    gr <= -1 &&
+    s.scene.wires.some(
+      (w) => w.plugin && w.to === n.id && enabled.some((p) => p.id === w.plugin) && sendOpen(s.scene, w),
+    )
   const label = destinations.join(' · ')
   const status = n.bypass
     ? tr('混音器直通')
@@ -52,6 +76,7 @@ function LiveCard({ n, destinations, children }: { n: Track; destinations: strin
   return (
     <div
       style={tint(n.color)}
+      data-solo-excluded={isolated || undefined}
       className={'live-card ' + (n.mute ? 'muted ' : '') + (n.bypass ? 'direct' : '')}
     >
       <span className="stripe" />
@@ -84,7 +109,7 @@ function LiveCard({ n, destinations, children }: { n: Track; destinations: strin
         <Meter node={n} scale />
       </div>
       <Gain node={n} />
-      <Mute node={n} large />
+      <MuteSolo node={n} />
     </div>
   )
 }
@@ -202,12 +227,13 @@ export function Live() {
   const s = useStudio()
   const pinned = orderedMixers(s.scene).filter((n) => n.pinned)
   const startDrag = useMixerDrag(pinned, s.scene.id)
+  const solo = soloRoutes(s.scene)
   const unavailable = new Set(
     s.scene.nodes.filter((n) => n.device && guardState(s, n) !== 'online').map((n) => n.device),
   )
   const outputs = s.scene.nodes
     .filter((n) => n.kind === 'destination')
-    .map((n) => ({ n, info: trace(s.scene, n.id, s.faults, unavailable) }))
+    .map((n) => ({ n, info: trace(s.scene, n.id, s.faults, unavailable, solo) }))
   return (
     <div className="live-view">
       <div className="live-row">
@@ -215,6 +241,7 @@ export function Live() {
           <LiveCard
             key={n.id}
             n={n}
+            isolated={solo.isolated.has(n.id)}
             destinations={outputs.filter((d) => d.info.mainNodes.has(n.id)).map((d) => nameOf(d.n))}
           >
             <button
@@ -259,6 +286,11 @@ export function Live() {
             const d = s.devices.find((d) => d.id === n.device)
             const status = guardState(s, n)
             const label = info.heard.map((v) => nameOf(v)).join(' + ')
+            const sources = info.echo
+              ? info.echoAudible
+                ? tr('⚠ 可能混入连麦回传')
+                : tr('⚠ 连麦回传已接入，当前无声')
+              : label || tr('当前无可听来源')
             return (
               <div key={n.id} className={'dest-monitor ' + status} style={tint(n.color)}>
                 <button onClick={() => toggleTrace(n.id)}>
@@ -281,9 +313,7 @@ export function Live() {
                           ? tr('未选择设备')
                           : s.panic
                             ? tr('总静音中')
-                            : info.echo
-                              ? tr('⚠ 可能混入连麦回传')
-                              : label || tr('当前无可听来源')}
+                            : sources}
                   </button>
                 )}
               </div>
@@ -298,6 +328,7 @@ export function Live() {
 
 export function MiniBar() {
   const s = useStudio()
+  const solo = soloRoutes(s.scene)
   const pinned = orderedMixers(s.scene).filter((n) => n.pinned)
   const list = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -332,6 +363,7 @@ export function MiniBar() {
             className={'mini-track ' + (n.mute ? 'muted' : '')}
             style={tint(n.color)}
             data-mixer={n.id}
+            data-solo-excluded={solo.isolated.has(n.id) || undefined}
             data-hint={nameOf(n)}
             data-hint-value={n.bypass ? tr('混音器直通') : dbText(n.db)}
             data-hint-detail={tr('滚轮调节 · 按住 Shift 微调 0.1 dB')}
@@ -341,12 +373,7 @@ export function MiniBar() {
               <b>{nameOf(n)}</b>
             </div>
             <Meter node={n} horizontal />
-            <button
-              className={'mute ' + (n.mute ? 'active' : '')}
-              onClick={() => send('miniAction', { action: 'mute', id: n.id })}
-            >
-              {n.mute ? tr('已静音') : tr('静音')}
-            </button>
+            <MuteSolo node={n} />
           </div>
         ))}
       </div>

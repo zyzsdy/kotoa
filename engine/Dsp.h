@@ -40,6 +40,27 @@ inline std::uint64_t frameAt(std::uint64_t tick, int rate) noexcept {
     return tick * rate / clockRate;
 }
 
+// Publish a complete edit at a block boundary. One control writer and one
+// render reader each exclusively own a snapshot. The third slot is exchanged,
+// so rapid edits never make the callback wait. Fill the entire writable slot.
+template <class T> class ControlExchange {
+  public:
+    T& writable() noexcept { return slots[writer]; }
+    void publish() noexcept { writer = pending.exchange(writer | dirty, std::memory_order_acq_rel) & ~dirty; }
+    const T& read() noexcept {
+        if (pending.load(std::memory_order_acquire) & dirty)
+            reader = pending.exchange(reader, std::memory_order_acq_rel) & ~dirty;
+        return slots[reader];
+    }
+
+  private:
+    static constexpr unsigned dirty = 4;
+    static_assert(std::atomic<unsigned>::is_always_lock_free);
+    T slots[3]{};
+    unsigned writer = 1, reader = 2;
+    std::atomic<unsigned> pending{0};
+};
+
 struct Ramp {
     float value = 0.f, target = 0.f, delta = 0.f;
     int left = 0;

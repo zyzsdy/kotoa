@@ -29,12 +29,13 @@ Value simpleScene() {
     )json"));
 }
 void runMixerEdits() {
-    Value ack, reject;
+    Value ack, reject, mini;
     Session session(
         File::getSpecialLocation(File::currentExecutableFile).getParentDirectory().getChildFile("testdata"),
         [&](const Value& msg) {
             if (msg["type"] == "reject") reject = msg;
             if (msg["type"] == "ack") ack = msg;
+            if (msg["type"] == "miniState") mini = msg["scene"];
         },
         true, false);
     auto scene = simpleScene();
@@ -54,6 +55,7 @@ void runMixerEdits() {
     CHECK(graph.nodes.at(0).channelMode == ChannelMode::left);
     CHECK(mixer.pan == -74 && mixer.width == 50 && mixer.invert && mixer.swap && !mixer.bypass);
     CHECK(mixer.slots.at(0).params.mode == 1.f);
+    CHECK(!mixer.solo && graph.wires[0].sendLevel == 1 && graph.wires[1].sendLevel == 1);
     auto sync = [&](int tx) {
         session.command(object({{"type", "sync"}, {"tx", tx}, {"scene", scene.clone()}}));
     };
@@ -87,6 +89,36 @@ void runMixerEdits() {
     put(fx, "params", object({{"threshold", -70}, {"attack", .1}, {"hold", 0}, {"release", 5}}));
     sync(8);
     CHECK(int(ack["tx"]) == 8);
+    auto& wire = scene["wires"].getArray()->getReference(1);
+    put(wire, "sendLevel", .375);
+    put(n, "solo", true);
+    sync(9);
+    CHECK(int(ack["tx"]) == 9 && parseScene(mini).nodes[1].solo);
+    CHECK(parseScene(mini).wires[1].sendLevel == .375f);
+    CHECK(session.setHeld("test", juce::JSON::parse(R"([{"node":"fx","key":"solo","value":0}])")));
+    CHECK(!parseScene(mini).nodes[1].solo);
+    put(wire, "sendLevel", 0);
+    sync(10);
+    CHECK(int(ack["tx"]) == 10 && !parseScene(mini).nodes[1].solo);
+    CHECK(session.setHeld("test", {}));
+    CHECK(parseScene(mini).nodes[1].solo && parseScene(mini).wires[1].sendLevel == 0);
+    put(n, "solo", "true");
+    sync(11);
+    CHECK(int(reject["tx"]) == 11 && reject["path"][0] == "fx");
+    put(n, "solo", false);
+    put(input, "solo", true);
+    sync(12);
+    CHECK(int(reject["tx"]) == 12 && reject["path"][0] == "source");
+    put(input, "solo", false);
+    int tx = 13;
+    for (const auto& bad : {Value(-.01), Value(1.00000001), Value("0.5"), Value(false), Value()}) {
+        put(wire, "sendLevel", bad);
+        sync(tx);
+        CHECK(int(reject["tx"]) == tx && reject["path"][0] == "fx" && reject["path"][1] == "out");
+        ++tx;
+    }
+    session.miniState(false);
+    CHECK(parseScene(mini).nodes[1].solo && parseScene(mini).wires[1].sendLevel == 0);
 }
 void runSession() {
     Value ack, reject, devices, meters, err, safety, mini;

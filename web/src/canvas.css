@@ -229,7 +229,7 @@
   border-color: var(--cyan);
 }
 .node.dim,
-.cable.dim {
+.cable.dim .wire-badge {
   opacity: 0.22;
 }
 .node.invalid {
@@ -868,27 +868,46 @@ button.db {
   border: 0;
   letter-spacing: -0.3px;
 }
-button.mute {
-  width: 100%;
-  height: 43px;
-  margin-top: 6px;
-  border-radius: 10px;
-  font-size: 13px;
-  font-weight: 700;
+.mute-solo {
+  display: grid;
+  flex: none;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  height: 40px;
+}
+.mute-solo button {
+  height: 100%;
+  min-width: 0;
+  padding: 0;
+  border-radius: 8px;
+  font: 800 15px/1 var(--mono);
+}
+.mute-solo button,
+button.endpoint-mute {
   color: light-dark(#1b334d, #e5eaf2);
   background: light-dark(#f8fafd, #1c2533);
   border-color: light-dark(#b4c3d6, #354156);
 }
-.primary-gain .mute {
-  margin: 0;
-  height: 40px;
-  border-radius: 8px;
+[data-solo-excluded] :is(.fader, .meter-bar, .db) {
+  opacity: 0.52;
+  filter: saturate(0.3);
 }
 button.mute.active,
 button.mute.active:hover {
   color: light-dark(#b42139, #fca5a5);
   background: light-dark(#ffecef, #48171f);
   border-color: var(--danger);
+}
+.mute-solo .solo.active,
+footer .solo-clear {
+  color: #382300;
+  background: #fbbf24;
+  border-color: #eaa515;
+}
+.mute-solo .solo.active:hover,
+footer .solo-clear:not(:disabled):hover {
+  background: #fcd34d;
+  border-color: #f59e0b;
 }
 .compact .controls {
   bottom: 14px;
@@ -901,11 +920,14 @@ button.mute.active:hover {
   bottom: 11px;
   height: 59px;
 }
-.compact .mute {
-  min-width: 54px;
-  width: auto;
+.compact .mute-solo {
+  width: 54px;
+  gap: 4px;
   height: 100%;
-  margin: 0;
+}
+.compact .mute-solo button {
+  border-radius: 7px;
+  font-size: 13px;
 }
 .bus-strip {
   display: flex;

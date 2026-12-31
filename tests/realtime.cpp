@@ -58,6 +58,14 @@ int main() {
             plan = engine.publish(i % 6 ? first : second);
             if (i % 5 == 0) plan = engine.publish(i % 6 ? second : first);
         }
+        if (i % 21 == 0) {
+            auto next = plan->config();
+            next.nodes[1].solo = (i % 84) < 42;
+            next.nodes[2].solo = (i % 168) < 84;
+            next.wires[2].sendLevel = float(i % 100) / 100;
+            next.wires[4].sendLevel = (i % 63) ? .5f : 0.f;
+            plan->setControls(next);
+        }
         plan->params("a").mute = (i % 100) < 9;
         plan->params("b").db = -float(i % 20);
         plan->params("b").pan = float(i % 201) - 100.f;

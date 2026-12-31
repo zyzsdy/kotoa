@@ -1,11 +1,12 @@
 import { tr, hostText } from './i18n'
 import { iconHint } from './Tooltip'
 import { AsioSetup } from './Asio'
+import { Parameter } from './Parameter'
 import { modeDescription } from './builtins'
 import { midX, size } from './geometry'
 import {
   ArrowRight,
-  ChevronDown,
+  ChevronRight,
   CircleDot,
   MoreHorizontal,
   PencilLine,
@@ -17,6 +18,7 @@ import {
 import {
   nameOf,
   conversion,
+  dbText,
   deviceLabel,
   devicePeriodText,
   disabledReason,
@@ -38,11 +40,17 @@ import {
   outgoing,
   rateText,
   refs,
+  sendLevel,
+  sendOpen,
+  sendPercent,
+  soloRoutes,
   setExclusive,
   srcDelay,
   tapName,
   wasapiPeriods,
+  wireColor,
   type Device,
+  type Slot,
   type Track,
   type Wire,
 } from './model'
@@ -69,17 +77,47 @@ import {
   patch,
   removeSelected,
   select,
+  setSendLevel,
   toggleTrace,
   updateNode,
   useStudio,
 } from './studio'
+
+const sendSpec = {
+  key: 'sendLevel',
+  label: () => tr('发送量'),
+  unit: '%',
+  min: 0,
+  max: 100,
+  step: 1,
+  initial: 100,
+} as const
+
+function SendLevel({ wire: w, target }: { wire: Wire; target?: string }) {
+  const value = sendPercent(w)
+  const db = Math.round(200 * Math.log10(sendLevel(w))) / 10
+  return (
+    <Parameter
+      spec={sendSpec}
+      value={value}
+      name={target && tr('发送量') + ' · ' + target}
+      detail={value + '% · ' + dbText(db)}
+      change={(percent) => setSendLevel(w.id, percent)}
+    />
+  )
+}
+
+function auxName(node: Track, slot: Slot, wire: Wire) {
+  const bus = slot.buses.find((b) => b.index === wire.bus)
+  return [node.slots.indexOf(slot) + 1 + '. ' + nameOf(slot), bus?.name].filter(Boolean).join(' · ')
+}
 
 function wireSettings(w: Wire, tap: Wire['tap']) {
   return edit((s) => {
     s.wires.find((e) => e.id === w.id)!.tap = tap
   })
 }
-export function WireOptions({ wire: w }: { wire: Wire }) {
+export function WireOptions({ wire: w, quick = false }: { wire: Wire; quick?: boolean }) {
   const s = useStudio()
   const a = nodeOf(s.scene, w.from),
     b = nodeOf(s.scene, w.to)
@@ -91,15 +129,21 @@ export function WireOptions({ wire: w }: { wire: Wire }) {
         <ArrowRight size={15} />
         <strong>{nameOf(b)}</strong>
       </div>
+      {!quick && <SendLevel key={w.id} wire={w} />}
+      {!quick && soloRoutes(s.scene).excluded.has(w.id) && (
+        <p className="notice aux-note">{tr('独奏中，此路暂停发送')}</p>
+      )}
       {p && (
         <p className="notice aux-note">
-          {nameOf(p)} · {p.buses.find((x) => x.index === w.bus)?.name}
+          {auxName(b, p, w)}
           <small>
             {b.bypass
               ? tr('混音器直通，侧链暂不生效')
               : p.bypass || s.faults[p.id]
                 ? tr('插件已旁通，侧链暂不生效')
-                : tr('侧链仅控制插件，不混入主路')}
+                : !sendOpen(s.scene, w)
+                  ? tr('侧链暂停')
+                  : tr('侧链仅控制插件，不混入主路')}
           </small>
           {isNative(p) && <small>{tr('请在插件窗口中确认已选择外部侧链输入。')}</small>}
           {!!s.alignMain[p.id] && (
@@ -311,37 +355,41 @@ function Sends({ node: n }: { node: Track }) {
       {edges.map((w) => {
         const b = nodeOf(s.scene, w.to)
         const src = hasSrc(n, b)
+        const tap = tapName(n, w.tap)
+        const slot = b.slots.find((p) => p.id === w.plugin)
+        const aux = slot && auxName(b, slot, w)
+        const target = [nameOf(b), tap, aux].filter(Boolean).join(' · ')
         return (
-          <button
+          <div
             key={w.id}
             className={'send-row ' + (w.plugin ? 'side' : w.tap !== 'post' ? 'early' : '')}
-            onClick={(e) => {
-              select([], w.id)
-              menu({ kind: 'wire', id: w.id }, e.currentTarget)
-            }}
+            data-send={w.id}
           >
-            <span>
-              <i />
-              <ArrowRight size={12} />
-              <strong>{nameOf(b)}</strong>
-              <b>
-                {tapName(n, w.tap)}
-                <ChevronDown size={11} />
-              </b>
-            </span>
-            <small>
-              {n.bypass
-                ? tr('混音器直通')
-                : w.plugin
-                  ? tr('插件侧链')
-                  : w.tap === 'raw'
-                    ? tr('绕过插件、推子与静音')
-                    : w.tap === 'post'
-                      ? tr('跟随主输出音量与静音')
-                      : tr('不受主推子和静音影响')}
-              {src ? ' · ' + conversion(n, b) + ' SRC' : ''}
-            </small>
-          </button>
+            <button className="send-target" data-hint={target} onClick={() => select([], w.id)}>
+              <span>
+                <i />
+                <ArrowRight size={12} />
+                <strong>{nameOf(b)}</strong>
+                <b>
+                  {tap}
+                  <ChevronRight size={11} />
+                </b>
+              </span>
+              <small>
+                {aux
+                  ? tr('插件侧链') + ' · ' + aux
+                  : n.bypass
+                    ? tr('混音器直通')
+                    : w.tap === 'raw'
+                      ? tr('绕过插件、推子与静音')
+                      : w.tap === 'post'
+                        ? tr('跟随主输出音量与静音')
+                        : tr('不受主推子和静音影响')}
+                {src ? ' · ' + conversion(n, b) + ' SRC' : ''}
+              </small>
+            </button>
+            <SendLevel wire={w} target={target} />
+          </div>
         )
       })}
     </section>
@@ -667,12 +715,13 @@ export function Inspector() {
   const samples = n?.slots.reduce((sum, p) => sum + (s.samples[p.id] || 0), 0) || 0
   const type = n?.kind === 'mixer' ? tr('混音器') : n?.kind === 'source' ? tr('来源') : tr('目的地')
   const src = n && outgoing(s.scene, n.id).some((l) => hasSrc(n, nodeOf(s.scene, l.to)))
+  const color = w ? wireColor(w, nodeOf(s.scene, w.from)) : n!.color
   return (
-    <aside className="inspector" style={tint(n?.color || '#38BDF8')} key={n?.id || w?.id}>
+    <aside className="inspector" style={tint(color)} key={n?.id || w?.id}>
       <header>
         <i />
         <div>
-          <strong>{n ? nameOf(n) : tr('连线取点')}</strong>
+          <strong>{n ? nameOf(n) : tr('连线设置')}</strong>
           <small>{n ? type : w?.plugin ? tr('插件侧链') : tr('主路信号')}</small>
         </div>
         {n && (

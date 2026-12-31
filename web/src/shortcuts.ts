@@ -17,6 +17,7 @@ export const modes = {
 export type Mode = keyof typeof modes
 type Key =
   | 'mute'
+  | 'solo'
   | 'db'
   | 'bypass'
   | 'pan'
@@ -90,6 +91,7 @@ export function catalog(scene: Scene, scenes: Scene[], global = false) {
       add({ key: 'mute', node }, tr('静音'), 'bool')
       add({ key: 'db', node }, tr('音量'), 'number', -60, 12, 0.1, 'dB')
       if (n.kind === 'mixer') {
+        add({ key: 'solo', node }, tr('独奏'), 'bool')
         add({ key: 'bypass', node }, tr('混音器直通'), 'bool')
         add({ key: 'pan', node }, tr('声相'), 'number', -100, 100, 1, '%')
         add({ key: 'width', node }, tr('立体声宽度'), 'number', -100, 100, 1, '%')
@@ -155,6 +157,8 @@ export function readTarget(scene: Scene, t: Target): number | undefined {
     return t.key === 'param' ? p.params?.[t.arg!] : Number(p.bypass)
   }
   switch (t.key) {
+    case 'solo':
+      return n.kind === 'mixer' ? Number(!!n.solo) : undefined
     case 'mute':
     case 'db':
     case 'bypass':
@@ -169,6 +173,7 @@ function write(scene: Scene, t: Operation, value: number) {
   const n = nodeOf(scene, t.node!)
   switch (t.key) {
     case 'mute':
+    case 'solo':
     case 'bypass':
     case 'swap':
     case 'invert':

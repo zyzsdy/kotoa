@@ -10,6 +10,7 @@ namespace {
 constexpr int postFader = -1, preFader = -2;
 void validateControl(const Node& n) {
     if (!std::isfinite(n.db) || n.db < -60 || n.db > 12) throw GraphError("推子超出范围", {n.id});
+    if (n.solo && n.kind != Kind::mixer) throw GraphError("独奏设置无效", {n.id});
     if (!(std::abs(n.pan) <= 100 && std::abs(n.width) <= 100) ||
         (n.kind != Kind::mixer && (n.pan || n.width || n.swap || n.invert || n.bypass)))
         throw GraphError("混音器声相或直通参数无效", {n.id});
@@ -18,6 +19,9 @@ void validateControl(const Node& n) {
         throw GraphError("设备声道模式无效", {n.id});
     for (const auto& slot : n.slots)
         if (!validParams(slot.type, slot.params)) throw GraphError("内置插件参数无效", {n.id});
+}
+void validateLevel(const Wire& w) {
+    if (!(w.sendLevel >= 0 && w.sendLevel <= 1)) throw GraphError("发送量超出范围", {w.from, w.to});
 }
 void requireId(const Id& id) {
     if (id.empty() || id.size() > 256) throw GraphError("标识为空或过长");
@@ -106,7 +110,7 @@ float Processor::run(Block& block, int n, int rate, int channels) noexcept {
 }
 
 struct Plan::Send {
-    const Id* id;
+    size_t index;
     Stage* to;
     Block* target;
     int channels;
@@ -115,6 +119,20 @@ struct Plan::Send {
     Converter converter;
     double arrival = 0;
     DelayLine compensation;
+    Ramp level{1.f};
+
+    void addScaled(const Block& input, int frames) noexcept {
+        if (!level.left) {
+            if (level.value == 0.f) return;
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < frames; ++i) (*target)[c][i] += input[c][i] * level.value;
+            return;
+        }
+        for (int i = 0; i < frames; ++i) {
+            const float scale = level.next();
+            for (int c = 0; c < 2; ++c) (*target)[c][i] += input[c][i] * scale;
+        }
+    }
 };
 struct Plan::Stage {
     const Node* spec;
@@ -130,6 +148,7 @@ struct Plan::Stage {
     bool running = true, blending = false;
     std::vector<std::unique_ptr<Processor>> rack;
     std::vector<Send> sends;
+    bool feedsSolo = false, fromSolo = false; // Control thread only.
     int frames = 0, mark = 0;
     double arrival = 0, delay = 0;
     std::vector<double> auxDelay;
@@ -188,7 +207,7 @@ struct Plan::Stage {
             }
         }
     }
-    void send(int point, std::uint64_t tick) noexcept {
+    void send(int point, std::uint64_t tick, std::span<const float> levels) noexcept {
         const Block* signal = point != postFader && !running ? &direct : &main;
         for (auto& w : sends)
             if (w.point == point) {
@@ -200,14 +219,19 @@ struct Plan::Stage {
                             tapped[c][i] = std::lerp(direct[c][i], main[c][i], wet[i]);
                     signal = &tapped;
                 }
-                if (!w.compensation.frames()) {
+                w.level.set(levels[w.index], w.to->spec->rate / 100);
+                if (!w.compensation.frames() && !w.level.left && w.level.value == 1.f) {
                     w.converter.add(*signal, frames, *w.target, w.to->frames, w.channels, tick);
+                } else if (!w.compensation.frames() && w.channels == 2 && spec->rate == w.to->spec->rate) {
+                    // An ordinary stereo send needs no conversion or scratch buffer.
+                    w.addScaled(*signal, frames);
                 } else {
+                    // Keep SRC and alignment history running even at zero. Scale only
+                    // this contribution, never the tap shared by other sends or the sum.
                     Block converted;
                     w.converter.add(*signal, frames, converted, w.to->frames, w.channels, tick);
                     w.compensation.apply(converted, w.to->frames);
-                    for (int c = 0; c < 2; ++c)
-                        for (int i = 0; i < w.to->frames; ++i) (*w.target)[c][i] += converted[c][i];
+                    w.addScaled(converted, w.to->frames);
                 }
             }
     }
@@ -233,7 +257,7 @@ void validateNode(const Node& n) {
 
 Plan::~Plan() = default;
 Plan::Plan(Graph input, const Connect& connect, const Instantiate& instantiate) : graph(std::move(input)) {
-    if (graph.nodes.size() > 256 || graph.wires.size() > 2048) throw GraphError("超出音频处理容量");
+    if (graph.nodes.size() > 256 || graph.wires.size() > maxWires) throw GraphError("超出音频处理容量");
     std::unordered_map<Id, std::pair<Kind, std::shared_ptr<Endpoint>>> ports;
     for (auto& n : graph.nodes) {
         validateNode(n);
@@ -269,8 +293,10 @@ Plan::Plan(Graph input, const Connect& connect, const Instantiate& instantiate) 
 
     std::set<Id> wireIds;
     std::set<std::tuple<Id, Id, Id, Id, int>> edges;
-    for (const auto& w : graph.wires) {
+    for (size_t index = 0; index < graph.wires.size(); ++index) {
+        const auto& w = graph.wires[index];
         requireId(w.id);
+        validateLevel(w);
         if (!wireIds.insert(w.id).second || !edges.emplace(w.from, w.to, w.tap, w.plugin, w.bus).second)
             throw GraphError("重复连线", {w.from, w.to});
         if (!nodeById.contains(w.from) || !nodeById.contains(w.to))
@@ -307,7 +333,7 @@ Plan::Plan(Graph input, const Connect& connect, const Instantiate& instantiate) 
             }
             if (auxSlot < 0) throw GraphError("侧链插件或总线不存在", {w.to});
         }
-        a.sends.push_back({&w.id, &b, target, channels, point, auxSlot, {a.spec->rate, b.spec->rate}});
+        a.sends.push_back({index, &b, target, channels, point, auxSlot, {a.spec->rate, b.spec->rate}});
     }
     std::vector<Id> path;
     const auto visit = [&](auto&& self, Stage* s) -> void {
@@ -378,8 +404,9 @@ Plan::Plan(Graph input, const Connect& connect, const Instantiate& instantiate) 
             const double at = w.auxSlot < 0 ? w.to->arrival : w.to->auxDelay[w.auxSlot];
             const int extra = framesAt(at - w.arrival, rate);
             allocate(w.compensation, extra, rate, w.to->spec->id);
-            wireDelays.emplace(*w.id, extra);
+            wireDelays.emplace(graph.wires[w.index].id, extra);
         }
+    setSends(graph, true);
 }
 
 Parameters& Plan::params(const Id& node) const {
@@ -419,9 +446,43 @@ bool Plan::structurallyEqual(const Graph& other) const {
     return true;
 }
 
+void Plan::setSends(const Graph& next, bool recall) {
+    // Main inputs of a solo bus must stay open. A sidechain can still key
+    // another mixer, but it never makes that mix part of the solo output.
+    bool solo = false;
+    for (size_t i = 0; i < stages.size(); ++i) {
+        stages[i]->feedsSolo = stages[i]->fromSolo = next.nodes[i].solo;
+        solo |= next.nodes[i].solo;
+    }
+    if (solo) {
+        for (auto* s : order)
+            if (s->fromSolo)
+                for (const auto& w : s->sends)
+                    if (w.auxSlot < 0) w.to->fromSolo = true;
+        for (auto it = order.rbegin(); it != order.rend(); ++it)
+            for (const auto& w : (*it)->sends)
+                if (w.auxSlot < 0 && w.to->feedsSolo) (*it)->feedsSolo = true;
+    }
+
+    // Gate only where other signals would enter the solo mix or an output.
+    // Keep upstream processing, meters and sidechain feeds running normally.
+    auto& levels = sendLevels.writable();
+    for (auto* s : order)
+        for (auto& w : s->sends) {
+            const bool excluded = solo && w.auxSlot < 0 && !s->fromSolo && !w.to->feedsSolo &&
+                                  (w.to->fromSolo || w.to->spec->kind == Kind::destination);
+            const float level = excluded ? 0.f : next.wires[w.index].sendLevel;
+            levels[w.index] = level;
+            if (recall) w.level = Ramp(level);
+        }
+    sendLevels.publish();
+}
+
 void Plan::setControls(const Graph& next, bool recall) {
     if (!structurallyEqual(next)) throw GraphError("拓扑已改变");
     for (const auto& n : next.nodes) validateControl(n);
+    for (const auto& w : next.wires) validateLevel(w);
+    setSends(next, recall);
     for (const auto& n : next.nodes) {
         auto& stage = *nodeById.at(n.id);
         stage.controls.set(n);
@@ -456,6 +517,7 @@ void Plan::attachPorts() noexcept {
 }
 
 void Plan::render(std::uint64_t tick, int count, int progress, bool leaving, bool panic) noexcept {
+    const auto& levels = sendLevels.read();
     const bool resume = nextTick != UINT64_MAX && nextTick != tick;
     nextTick = tick + count;
     for (auto* s : order) {
@@ -484,16 +546,16 @@ void Plan::render(std::uint64_t tick, int count, int progress, bool leaving, boo
         float gr = 0;
         if (n.kind == Kind::mixer) {
             s->beginMixer();
-            s->send(0, tick);
+            s->send(0, tick, levels);
             for (int j = 0; j < int(s->rack.size()); ++j) {
                 auto& fx = *s->rack[j];
                 fx.alignDirect.apply(s->direct, frames);
                 if (s->running) gr = std::min(gr, fx.run(b, frames, n.rate, n.channels));
-                s->send(j + 1, tick);
+                s->send(j + 1, tick, levels);
             }
         }
         if (s->running) s->stereo.apply(b, frames, s->matrix(), n.rate / 100);
-        if (n.kind == Kind::mixer) s->send(preFader, tick);
+        if (n.kind == Kind::mixer) s->send(preFader, tick, levels);
         s->finishFader();
         if (n.kind == Kind::destination) {
             if (!s->attached) continue;
@@ -505,7 +567,7 @@ void Plan::render(std::uint64_t tick, int count, int progress, bool leaving, boo
             }
         } else {
             s->controls.meter.measure(b, frames, gr * s->processing.value);
-            s->send(postFader, tick);
+            s->send(postFader, tick, levels);
         }
     }
 }

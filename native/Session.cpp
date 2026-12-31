@@ -33,6 +33,11 @@ bool numeric(const Value& value) {
     return value.isInt() || value.isInt64() || value.isDouble();
 }
 void readControls(const Value& node, Node& n) {
+    if (node.hasProperty("solo")) {
+        if (!node["solo"].isBool() || (n.kind != Kind::mixer && bool(node["solo"])))
+            throw GraphError("独奏设置无效", {n.id});
+        n.solo = bool(node["solo"]);
+    }
     // Scenes predating the mixer controls omit the whole group.
     if (node.hasProperty("pan") || node.hasProperty("width") || node.hasProperty("swap") ||
         node.hasProperty("invert") || node.hasProperty("bypass")) {
@@ -113,9 +118,16 @@ Graph parseScene(const Value& scene) {
         }
         graph.nodes.push_back(std::move(n));
     }
-    for (const auto& wire : items(scene["wires"], 2048)) {
-        graph.wires.push_back({str(wire["id"]), str(wire["from"]), str(wire["to"]), str(wire["tap"]),
-                               str(wire["plugin"]), int(wire["bus"])});
+    for (const auto& wire : items(scene["wires"], maxWires)) {
+        Wire w{str(wire["id"]),  str(wire["from"]),   str(wire["to"]),
+               str(wire["tap"]), str(wire["plugin"]), int(wire["bus"])};
+        if (wire.hasProperty("sendLevel")) {
+            const auto& level = wire["sendLevel"];
+            if (!numeric(level) || !(double(level) >= 0 && double(level) <= 1))
+                throw GraphError("发送量超出范围", {w.from, w.to});
+            w.sendLevel = float(level);
+        }
+        graph.wires.push_back(std::move(w));
     }
     return graph;
 }
@@ -251,7 +263,7 @@ Value effectiveScene(const Value& base, const Value& edits) {
         const auto key = str(edit["key"]);
         const auto& value = edit["value"];
         if (!numeric(value) || !std::isfinite(double(value))) throw GraphError("快捷键参数无效");
-        if (key == "mute" || key == "invert" || key == "swap" || key == "bypass") {
+        if (key == "mute" || key == "solo" || key == "invert" || key == "swap" || key == "bypass") {
             put(n, key.c_str(), double(value) != 0.);
         } else if (key == "db" || key == "width" || key == "pan") {
             put(n, key.c_str(), value);

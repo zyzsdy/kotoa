@@ -45,6 +45,7 @@ export type Track = Point & {
   channels: Channels
   db: number
   mute: boolean
+  solo?: boolean
   channelMode: ChannelMode
   pinned: boolean
   liveOrder?: number
@@ -62,6 +63,7 @@ export type Wire = {
   tap: Tap
   plugin?: string
   bus?: number
+  sendLevel?: number // Linear amplitude. Earlier scenes send the full signal.
 }
 export type Scene = {
   shortcuts?: Shortcut[]
@@ -224,6 +226,12 @@ export const limitDb = (db: number) => Math.max(-60, Math.min(12, Math.round(db 
 export const nodeOf = (scene: Scene, id: string) => scene.nodes.find((n) => n.id === id)!
 export const outgoing = (scene: Scene, id: string) => scene.wires.filter((w) => w.from === id)
 export const incoming = (scene: Scene, id: string) => scene.wires.filter((w) => w.to === id)
+export const sendLevel = (w: Wire) => w.sendLevel ?? 1
+export const sendPercent = (w: Wire) => Math.round(sendLevel(w) * 100)
+export const wireColor = (w: Wire, source: Track) =>
+  w.plugin ? '#F59E0B' : w.tap !== 'post' ? '#2DD4BF' : source.color
+const tapOpen = (n: Track, tap: Tap) => tap !== 'post' || (!n.mute && (n.bypass || n.db > -60))
+export const sendOpen = (scene: Scene, w: Wire) => sendLevel(w) > 0 && tapOpen(nodeOf(scene, w.from), w.tap)
 export const refs = (scene: Scene, n: Track) => scene.nodes.filter((t) => t.device && t.device === n.device)
 export const isNative = (p: Effect) => p.type.startsWith('vst:')
 // Older scenes and catalogs only contained VST3 and had no format field.
@@ -278,6 +286,7 @@ export function newNode(kind: Kind, name: string, props: Partial<Track> = {}): T
     db: 0,
     device: '',
     mute: false,
+    solo: false,
     ...mixerDefaults,
     channelMode: 'auto',
     pinned: kind === 'mixer',
@@ -399,6 +408,8 @@ export function checkScene(scene: Scene) {
   if (scene.nodes.length > 256 || scene.wires.length > 2048) throw Error(tr('场景超过容量上限'))
   for (const n of scene.nodes) {
     add(n.id)
+    if (n.solo !== undefined && (typeof n.solo !== 'boolean' || (n.solo && n.kind !== 'mixer')))
+      throw Error(tr('独奏设置无效'))
     if (
       !['source', 'destination', 'mixer'].includes(n.kind) ||
       !/^#[\da-f]{6}$/i.test(n.color) ||
@@ -490,6 +501,8 @@ export function checkScene(scene: Scene) {
   const seen = new Set<string>()
   for (const w of scene.wires) {
     add(w.id)
+    if (w.sendLevel !== undefined && (!Number.isFinite(w.sendLevel) || w.sendLevel < 0 || w.sendLevel > 1))
+      throw Error(tr('发送量超出范围'))
     const a = nodeOf(scene, w.from),
       b = nodeOf(scene, w.to)
     if (
@@ -521,7 +534,46 @@ export function checkScene(scene: Scene) {
   scene.nodes.forEach((n) => visit(n.id))
 }
 
-export function trace(scene: Scene, target: string, faults: Faults = {}, unavailable = new Set<string>()) {
+// Match Plan::setSends. Only main routes carry solo. Keep sidechains and
+// upstream meters running, closing other sends as they enter a mix or output.
+export function soloRoutes(scene: Scene) {
+  const solos = scene.nodes.filter((n) => n.solo)
+  const excluded = new Set<string>()
+  const isolated = new Set<string>()
+  if (solos.length) {
+    const links = new Map<string, { inputs: string[]; outputs: string[] }>()
+    for (const n of scene.nodes) links.set(n.id, { inputs: [], outputs: [] })
+    const main = scene.wires.filter((w) => !w.plugin)
+    for (const w of main) {
+      links.get(w.from)!.outputs.push(w.to)
+      links.get(w.to)!.inputs.push(w.from)
+    }
+    // Set iterators also visit newly added IDs. Each mixer is expanded once per direction.
+    const fromSolo = new Set(solos.map((n) => n.id))
+    const feedsSolo = new Set(fromSolo)
+    for (const id of fromSolo) {
+      for (const to of links.get(id)!.outputs) fromSolo.add(to)
+    }
+    for (const id of feedsSolo) {
+      for (const from of links.get(id)!.inputs) feedsSolo.add(from)
+    }
+    const outputs = new Set(scene.nodes.filter((n) => n.kind === 'destination').map((n) => n.id))
+    for (const w of main)
+      if (!fromSolo.has(w.from) && !feedsSolo.has(w.to) && (fromSolo.has(w.to) || outputs.has(w.to)))
+        excluded.add(w.id)
+    for (const n of scene.nodes)
+      if (n.kind === 'mixer' && !fromSolo.has(n.id) && !feedsSolo.has(n.id)) isolated.add(n.id)
+  }
+  return { excluded, isolated }
+}
+
+export function trace(
+  scene: Scene,
+  target: string,
+  faults: Faults = {},
+  unavailable = new Set<string>(),
+  solo = soloRoutes(scene),
+) {
   const nodes = new Set<string>(),
     mainNodes = new Set<string>(),
     wires = new Set<string>()
@@ -529,8 +581,7 @@ export function trace(scene: Scene, target: string, faults: Faults = {}, unavail
     heard = new Map<string, Track>()
   const visited = new Set<string>()
   const walk = (n: Track, tap: Tap, control: boolean, audible: boolean) => {
-    const pass =
-      audible && !unavailable.has(n.device) && (tap !== 'post' || (!n.mute && (n.bypass || n.db > -60)))
+    const pass = audible && !unavailable.has(n.device) && tapOpen(n, tap)
     const key = JSON.stringify([n.id, tap, control, pass])
     if (visited.has(key)) return
     visited.add(key)
@@ -555,10 +606,10 @@ export function trace(scene: Scene, target: string, faults: Faults = {}, unavail
       )
         continue
       const upstream = nodeOf(scene, w.from)
-      if (w.plugin && w.tap === 'post' && (upstream.mute || (!upstream.bypass && upstream.db <= -60)))
-        continue
+      const open = sendLevel(w) > 0 && !solo.excluded.has(w.id)
+      if (w.plugin && (!open || !tapOpen(upstream, w.tap))) continue
       wires.add(w.id)
-      walk(upstream, w.tap, control || !!w.plugin, pass)
+      walk(upstream, w.tap, control || !!w.plugin, pass && open)
     }
   }
   const dest = nodeOf(scene, target)
@@ -572,6 +623,7 @@ export function trace(scene: Scene, target: string, faults: Faults = {}, unavail
     sources: [...sources.values()],
     heard: [...heard.values()],
     echo: !!dest?.returnDevice && sources.has(dest.returnDevice),
+    echoAudible: !!dest?.returnDevice && heard.has(dest.returnDevice),
   }
 }
 

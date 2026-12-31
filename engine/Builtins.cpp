@@ -40,29 +40,6 @@ bool validParams(std::string_view type, const BuiltinParams& params) noexcept {
 }
 
 namespace {
-// Publish a complete edit (including preset resets) at a block boundary. One
-// control writer and one render reader each exclusively own a snapshot. The
-// third slot is exchanged, so even rapid edits never make the callback wait.
-class ParamExchange {
-  public:
-    void publish(const BuiltinParams& params) noexcept {
-        slots[writer] = params;
-        writer = pending.exchange(writer | dirty, std::memory_order_acq_rel) & ~dirty;
-    }
-    const BuiltinParams& read() noexcept {
-        if (pending.load(std::memory_order_acquire) & dirty)
-            reader = pending.exchange(reader, std::memory_order_acq_rel) & ~dirty;
-        return slots[reader];
-    }
-
-  private:
-    static constexpr unsigned dirty = 4;
-    static_assert(std::atomic<unsigned>::is_always_lock_free);
-    BuiltinParams slots[3];
-    unsigned writer = 1, reader = 2;
-    std::atomic<unsigned> pending{0};
-};
-
 // Each shelf uses a one-pole low/high split. The tunable mid band is the
 // band-pass output of a state-variable filter with Q = 1. Unity gains are flat.
 struct EqChannel {
@@ -132,7 +109,10 @@ class Stock final : public Effect {
         setParams(initial);
     }
 
-    void setParams(const BuiltinParams& p) noexcept override { edits.publish(p); }
+    void setParams(const BuiltinParams& p) noexcept override {
+        edits.writable() = p;
+        edits.publish();
+    }
     void recall(const BuiltinParams& p) noexcept override {
         // Do not carry a previous channel's gate, ducking or filter history
         // into another scene using the same processor.
@@ -219,7 +199,7 @@ class Stock final : public Effect {
     }
     Mode mode;
     int rate;
-    ParamExchange edits;
+    ControlExchange<BuiltinParams> edits;
     BuiltinParams params;
     float amount, threshold{}, attack{}, release{}, slope{}, floor{}, envelope{}, ceiling{};
     int hold{}, held{};

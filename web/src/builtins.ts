@@ -24,7 +24,7 @@ export function eqResponse(p: BuiltinParams, rate: number, hz: number) {
 export type ParamSpec = {
   key: string
   label: () => string
-  unit: 'dB' | 'dBFS' | 'ms' | 'Hz' | ':1' | ''
+  unit: 'dB' | 'dBFS' | 'ms' | 'Hz' | ':1' | '%' | ''
   min: number
   max: number
   step: number

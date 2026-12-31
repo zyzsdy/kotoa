@@ -3,7 +3,7 @@ import type { PointerEvent, RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { iconHint } from './Tooltip'
 import { ChevronDown, ChevronRight, GripVertical, Plus, TriangleAlert } from 'lucide-react'
-import { Format, Gain, Meter, Mute, Name, Pin, Fader, openEffect, tint } from './Controls'
+import { Format, Gain, Meter, MuteSolo, Name, Pin, Fader, openEffect, tint } from './Controls'
 import { bypass, locked, menu, updateNode, useStudio } from './studio'
 import {
   nameOf,
@@ -12,6 +12,7 @@ import {
   localFault,
   nodeOf,
   outgoing,
+  sendOpen,
   type Point,
   type Slot,
   type Tap,
@@ -95,10 +96,10 @@ function EffectRow({
   ghost?: SlotPreview
 }) {
   const s = useStudio()
-  const connected = s.scene.wires.some((w) => w.plugin === p.id)
+  const sidechains = s.scene.wires.filter((w) => w.plugin === p.id)
   const fault = s.faults[p.id] || localFault(p, n)
   const missing = fault?.includes('缺失')
-  const active = connected && !n.bypass && !p.bypass && !fault
+  const active = !n.bypass && !p.bypass && !fault && sidechains.some((w) => sendOpen(s.scene, w))
   return (
     <div
       className={
@@ -161,7 +162,7 @@ function EffectRow({
           ? tr('旁通')
           : active
             ? tr('SC 活跃')
-            : connected
+            : sidechains.length
               ? tr('SC 暂停')
               : p.type === 'limit' && p.params
                 ? p.params.ceiling.toString().replace('-', '−') + ' dBFS'
@@ -248,7 +249,7 @@ export function Mixer({ node: n, preview }: { node: Track; preview?: SlotPreview
               <Meter node={n} horizontal scale={n.detailedMeter} />
               <Fader node={n} horizontal />
             </div>
-            <Mute node={n} small />
+            <MuteSolo node={n} />
           </>
         ) : (
           <>
@@ -257,7 +258,7 @@ export function Mixer({ node: n, preview }: { node: Track; preview?: SlotPreview
             <div className="primary-gain">
               <StereoControls node={n} />
               <Gain node={n} />
-              <Mute node={n} />
+              <MuteSolo node={n} />
             </div>
           </>
         )}

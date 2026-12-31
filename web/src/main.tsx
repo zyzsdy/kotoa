@@ -40,6 +40,7 @@ import { Dialog, Menus } from './Menus'
 import { Live, MiniBar } from './Live'
 import {
   canUndo,
+  clearSolo,
   close,
   exitHighlight,
   historyStep,
@@ -217,6 +218,7 @@ function Header() {
 }
 function Footer() {
   const s = useStudio()
+  const solos = s.scene.nodes.filter((n) => n.solo)
   const installed = { none: undefined, cable: s.cable, banana: s.banana, native: s.driver }[s.scene.backend]
   const apps = new Set(s.scene.nodes.map((n) => n.device).filter(isProcess))
   const bound = [...apps].filter((id) => id.startsWith('process:')).length
@@ -232,6 +234,19 @@ function Footer() {
         {native && s.scene.backend !== 'none' && !installed ? tr(' · 未检出') : ''}
         <span>{tr('进程绑定 {0}/{1} · OBS {2} 路', bound, apps.size, obs)}</span> <ChevronDown size={13} />
       </button>
+      {!!solos.length && (
+        <button
+          className="solo-clear"
+          {...iconHint(tr('取消全部独奏'))}
+          data-hint-detail={solos.map(nameOf).join(tr('、'))}
+          onClick={clearSolo}
+        >
+          <strong>
+            {tr('独奏')} {solos.length}
+          </strong>
+          <X size={13} />
+        </button>
+      )}
       {s.panic && <b className="red">{tr('所有目的地已静音')}</b>}
       <EngineHealth />
     </footer>
@@ -254,7 +269,7 @@ function App() {
         current.global ||
         current.menu?.kind === 'plugins' ||
         current.dialog ||
-        (e.target as Element)?.matches('input,select,textarea,[contenteditable]')
+        (e.target as Element)?.matches('input:not([type=range]),select,textarea,[contenteditable]')
       )
         return
       const key = e.key.toLowerCase()
@@ -262,7 +277,11 @@ function App() {
         e.preventDefault()
         historyStep(key === 'y' || e.shiftKey)
       }
-      if (!current.liveView && (e.key === 'Delete' || e.key === 'Backspace')) {
+      if (
+        !current.liveView &&
+        !(e.target instanceof HTMLInputElement) &&
+        (e.key === 'Delete' || e.key === 'Backspace')
+      ) {
         e.preventDefault()
         removeSelected()
       }

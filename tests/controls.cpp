@@ -117,6 +117,197 @@ void stereo(int rate) {
     for (const auto* id : {"raw", "pre", "out"}) b.port(id).verify(0, 0);
 }
 
+void sendLevels(int rate) {
+    Bench b;
+    b.strip().rate = rate;
+    b.strip().slots.push_back({"fold", "mono"});
+    b.graph.nodes.push_back(destination("insert"));
+    auto& wires = b.graph.wires;
+    wires.push_back({"mid", "strip", "insert", "after:fold"});
+    wires.push_back({"parallel", "source", "out"});
+    wires[0].sendLevel = .5f;
+    wires[1].sendLevel = .25f;
+    wires[2].sendLevel = .75f;
+    wires[3].sendLevel = 0;
+    wires[4].sendLevel = .6f;
+    wires[5].sendLevel = .5f;
+    b.start();
+    b.run();
+    b.port("raw").verify(.3f, .075f);
+    b.port("insert").verify(.15f, .15f);
+    b.port("pre").verify(0, 0);
+    b.port("out").verify(.4625f, .1625f);
+    // Zero the parallel path without attenuating the other summand, and
+    // restore the pre-fader send even though the post-fader output is muted.
+    wires[5].sendLevel = 0;
+    b.run(1);
+    b.port("out").verify(.2625f, .1125f);
+    b.run(1);
+    b.port("out").verify(.0625f, .0625f);
+    wires[3].sendLevel = .8f;
+    b.strip().mute = true;
+    b.run();
+    b.port("out").verify(0, 0);
+    b.port("pre").verify(.2f, .2f);
+    b.strip().bypass = true;
+    b.run();
+    b.port("insert").verify(.24f, .06f);
+    b.port("pre").verify(.32f, .08f);
+    b.port("out").verify(0, 0);
+    wires[5].sendLevel = 1;
+    b.run();
+    b.port("out").verify(.8f, .2f);
+    for (float invalid : {-1.f, 1.01f, NAN, INFINITY}) {
+        auto edit = b.graph;
+        edit.nodes[0].mute = true;
+        edit.wires[0].sendLevel = 0;
+        edit.wires.back().sendLevel = invalid;
+        try {
+            b.plan->setControls(edit);
+            throw std::runtime_error("invalid send accepted");
+        } catch (const GraphError&) {
+            b.engine.process(512);
+            b.port("out").verify(.8f, .2f);
+            b.port("raw").verify(.3f, .075f);
+        }
+    }
+}
+
+void reopenSends(int rate) {
+    Bench b;
+    b.strip().rate = rate;
+    b.graph.wires[1].sendLevel = 0;
+    b.graph.wires.push_back({"parallel", "source", "out"});
+    b.graph.wires.back().sendLevel = 0;
+    b.start();
+    b.run();
+    b.port("out").verify(0, 0);
+    expect((b.plan->wireDelay("parallel") > 0) == (rate != clockRate), "unexpected dry-path delay");
+    // Reopening a silent path must fade in immediately, even when the
+    // converter or the compensating delay has never been audible.
+    for (auto* wire : {&b.graph.wires[1], &b.graph.wires.back()}) {
+        for (bool opening : {true, false}) {
+            wire->sendLevel = opening ? 1.f : 0.f;
+            b.plan->setControls(b.graph);
+            int elapsed = 0;
+            for (int frames : {73, 176, 244}) {
+                b.engine.process(frames);
+                const auto& out = b.port("out");
+                expect(out.count == frames, "incomplete send block");
+                for (int i = 0; i < frames; ++i) {
+                    const float progress = std::min(1.f, float(++elapsed) / fadeFrames);
+                    const float level = opening ? progress : 1.f - progress;
+                    near(out.last[0][i], .8f * level);
+                    near(out.last[1][i], .2f * level);
+                }
+            }
+        }
+    }
+}
+
+void soloRouting() {
+    Bench b;
+    b.graph = {{{"voice"},
+                {"music"},
+                {"bus"},
+                {"monitor"},
+                {"preamp"},
+                {"mic", Kind::source, clockRate, 2, "mic"},
+                {"player", Kind::source, clockRate, 2, "player"},
+                destination("live"),
+                destination("phones"),
+                destination("call"),
+                {"direct", Kind::destination, clockRate, 2, "live"}},
+               {{"input", "mic", "preamp"},
+                {"v", "preamp", "voice"},
+                {"m", "player", "music"},
+                {"v-bus", "voice", "bus"},
+                {"m-bus", "music", "bus"},
+                {"v-call", "voice", "call"},
+                {"m-monitor", "music", "monitor", "raw"},
+                {"monitor-phones", "monitor", "phones"},
+                {"bus-live", "bus", "live"},
+                {"parallel", "mic", "direct"},
+                {"dry", "preamp", "phones", "pre"}}};
+    auto& voice = b.graph.nodes[0];
+    auto& music = b.graph.nodes[1];
+    auto& bus = b.graph.nodes[2];
+    b.start();
+    b.port("mic").l = .2f;
+    b.port("mic").r = 0;
+    b.port("player").l = 0;
+    b.port("player").r = .4f;
+    b.run();
+    b.port("live").verify(.4f, .4f);
+    b.port("phones").verify(.2f, .4f);
+    voice.solo = true;
+    b.run();
+    b.port("live").verify(.2f, 0);
+    b.port("call").verify(.2f, 0);
+    b.port("phones").verify(0, 0);
+    expect(!b.plan->params("music").mute && !b.plan->params("bus").mute, "solo changed mute");
+    music.solo = true;
+    b.run();
+    b.port("live").verify(.2f, .4f);
+    b.port("phones").verify(0, .4f);
+    music.mute = true;
+    b.run();
+    b.port("live").verify(.2f, 0);
+    b.port("phones").verify(0, .4f);
+    voice.solo = music.solo = music.mute = false;
+    bus.solo = true;
+    b.run();
+    b.port("live").verify(.2f, .4f);
+    b.port("phones").verify(0, 0);
+    b.port("call").verify(0, 0);
+    // A scene recall must apply every exclusion before its first sample.
+    bus.solo = false;
+    music.solo = true;
+    b.graph.wires[4].sendLevel = .25f;
+    b.plan->setControls(b.graph, true);
+    b.engine.process(1);
+    b.port("live").verify(0, .1f);
+    b.port("phones").verify(0, .4f);
+    b.port("call").verify(0, 0);
+    music.solo = false;
+    b.run();
+    b.port("live").verify(.4f, .1f);
+    b.port("phones").verify(.2f, .4f);
+    b.port("call").verify(.2f, 0);
+}
+
+void soloSidechain() {
+    struct KeyMeter final : Effect {
+        float key = 0;
+        void process(Block&, int frames, std::span<Auxiliary> aux) noexcept override {
+            key = aux.front().buffer[0][frames - 1];
+        }
+    };
+    Bench b;
+    b.graph.nodes.push_back({"key", Kind::mixer, 44100});
+    b.strip().slots.push_back({"fx", "probe", false, {{1, 1}}});
+    b.graph.wires.push_back({"key-source", "source", "key"});
+    b.graph.wires.push_back({"key-send", "key", "strip", "pre", "fx", 1, .4f});
+    b.graph.wires.push_back({"key-out", "key", "out"});
+    auto meter = std::make_shared<KeyMeter>();
+    b.strip().solo = true;
+    b.start([&](Slot&, int, int) { return meter; });
+    b.run();
+    near(meter->key, .2f);
+    b.port("out").verify(.8f, .2f);
+    b.graph.wires[5].sendLevel = 0;
+    b.run();
+    near(meter->key, 0);
+    b.graph.wires[5].sendLevel = 1;
+    b.strip().solo = false;
+    b.graph.nodes.back().solo = true;
+    b.run();
+    near(meter->key, .5f);
+    b.port("out").verify(.8f, .2f);
+    b.port("raw").verify(0, 0);
+    b.port("pre").verify(0, 0);
+}
+
 void monoMixer() {
     Bench b;
     auto& n = b.strip();
@@ -344,6 +535,34 @@ void wholeRack() {
     expect(effect->calls > calls, "insert was not restarted");
 }
 
+void concurrentSolo() {
+    Bench b;
+    b.graph.nodes.push_back({"parallel"});
+    b.graph.wires.push_back({"branch", "source", "parallel"});
+    b.graph.wires.push_back({"mix", "parallel", "out"});
+    b.strip().solo = true;
+    b.start();
+    b.run();
+    auto other = b.graph;
+    other.nodes[1].solo = false;
+    other.nodes.back().solo = true;
+    // The two paths are identical. A torn update would briefly double or
+    // drop their sum while rapidly switching the soloed member.
+    std::atomic<bool> ready{};
+    std::jthread writer([&](std::stop_token stop) {
+        do {
+            b.plan->setControls(other);
+            b.plan->setControls(b.graph);
+            ready.store(true, std::memory_order_release);
+        } while (!stop.stop_requested());
+    });
+    while (!ready.load(std::memory_order_acquire)) std::this_thread::yield();
+    for (int i = 0; i < 1200; ++i) {
+        b.engine.process(127);
+        b.port("out").verify(.8f, .2f);
+    }
+}
+
 void concurrentEdits() {
     // Both settings leave a half-scale signal untouched. A torn edit
     // combining the lower threshold with the higher ratio would compress it.
@@ -409,13 +628,18 @@ int main() {
     try {
         for (const int rate : {44100, 48000}) {
             stereo(rate);
+            sendLevels(rate);
+            reopenSends(rate);
             foldInsert(rate);
             dynamics(rate);
         }
         monoMixer();
+        soloRouting();
+        soloSidechain();
         channelMapping();
         physicalInputs();
         wholeRack();
+        concurrentSolo();
         concurrentEdits();
         invalidEdits();
         std::cout << checks << " mixer, device and insert checks passed\n";

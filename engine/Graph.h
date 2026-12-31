@@ -19,6 +19,7 @@ struct Node {
     float pan = 0, width = 0;
     bool swap = false, invert = false, bypass = false;
     ChannelMode channelMode = ChannelMode::automatic;
+    bool solo = false;
 };
 
 void validateNode(const Node&);
@@ -29,8 +30,10 @@ struct Wire {
     Id tap = "post";
     Id plugin;
     int bus = 0;
+    float sendLevel = 1.f; // Linear amplitude, independent of tap and fader.
 };
 
+constexpr int maxWires = 2048;
 struct Graph {
     std::vector<Node> nodes;
     std::vector<Wire> wires;
@@ -111,6 +114,8 @@ class Plan {
     std::unordered_map<Id, Stage*> nodeById;
     std::unordered_map<Id, Processor*> slotById;
     std::unordered_map<Id, int> wireDelays;
+    ControlExchange<std::array<float, maxWires>> sendLevels;
+    void setSends(const Graph&, bool recall);
     std::uint64_t nextTick = UINT64_MAX;
     void render(std::uint64_t clock, int frames, int progress, bool leaving, bool panic) noexcept;
     void commit(std::uint64_t clock, int frames, bool panic, bool smooth = false) noexcept;
