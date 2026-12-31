@@ -10,10 +10,12 @@ import {
   Maximize2,
   Pin,
 } from 'lucide-react'
-import { send, subscribeMeters } from './bridge'
+import { mini, send, subscribeMeters } from './bridge'
 import { orderedMixers } from './geometry'
 import {
   nameOf,
+  miniMixerIds,
+  nodeOf,
   dbText,
   disabledReason,
   localFault,
@@ -26,6 +28,7 @@ import {
 import { Fader, faderStep, Gain, guardState, Meter, MuteSolo, Resume, tint, wheelDirection } from './Controls'
 import { bypass, moveLiveMixer, patch, toggleTrace, useStudio } from './studio'
 import { MixerSwitch } from './Stereo'
+import { Loudness, MiniLoudness } from './Loudness'
 
 function LiveCard({
   n,
@@ -223,7 +226,11 @@ function useMixerDrag(pinned: Track[], sceneId: string) {
   }
 }
 
-export function Live() {
+export default function LiveView() {
+  return mini ? <MiniBar /> : <Live />
+}
+
+function Live() {
   const s = useStudio()
   const pinned = orderedMixers(s.scene).filter((n) => n.pinned)
   const startDrag = useMixerDrag(pinned, s.scene.id)
@@ -236,6 +243,7 @@ export function Live() {
     .map((n) => ({ n, info: trace(s.scene, n.id, s.faults, unavailable, solo) }))
   return (
     <div className="live-view">
+      <Loudness />
       <div className="live-row">
         {pinned.map((n, i) => (
           <LiveCard
@@ -326,10 +334,12 @@ export function Live() {
   )
 }
 
-export function MiniBar() {
+function MiniBar() {
   const s = useStudio()
   const solo = soloRoutes(s.scene)
-  const pinned = orderedMixers(s.scene).filter((n) => n.pinned)
+  const shown = miniMixerIds(s.scene)
+  const mixers = orderedMixers(s.scene).filter((n) => shown.has(n.id))
+  const source = nodeOf(s.scene, s.scene.loudnessSource || '')
   const list = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const el = list.current!
@@ -356,8 +366,9 @@ export function MiniBar() {
         <AppWindow size={14} />
         {!s.horizontal && 'Kotoa'}
       </button>
+      {source && <MiniLoudness source={source} />}
       <div className="mini-list" ref={list}>
-        {pinned.map((n) => (
+        {mixers.map((n) => (
           <div
             key={n.id}
             className={'mini-track ' + (n.mute ? 'muted' : '')}

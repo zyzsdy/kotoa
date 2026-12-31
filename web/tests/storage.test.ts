@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { template } from '../src/model'
+import { checkScene, miniMixerIds, nodeOf, template } from '../src/model'
 import { readScenes, sceneKey } from '../src/sceneStore'
 
 function fixture(raw: string, full = false) {
@@ -20,6 +20,26 @@ it('accepts a valid library without writing anything', () => {
   expect(result.scenes).toEqual(scenes)
   expect(result.writable).toBe(true)
   expect(result.writes.size).toBe(0)
+})
+it('keeps legacy pins until the bar is customised and preserves an explicit monitor stop', () => {
+  const legacy = template()
+  delete legacy.loudnessSource
+  nodeOf(legacy, 'music').pinned = false
+  const scene = fixture(JSON.stringify([legacy])).scenes[0]
+  expect(scene.loudnessSource).toBe('master')
+  expect(miniMixerIds(scene).has('music')).toBe(false)
+  scene.miniMixers = ['music']
+  expect([...miniMixerIds(scene)]).toEqual(['music'])
+  scene.miniMixers = []
+  scene.loudnessSource = ''
+  expect(fixture(JSON.stringify([scene])).scenes[0]).toEqual(scene)
+  expect(miniMixerIds(scene).size).toBe(0)
+  for (const miniMixers of [['music', 'music'], ['usb'], ['obs'], ['removed'], null]) {
+    expect(() => checkScene(Object.assign(template(), { miniMixers }))).toThrow('悬浮条')
+  }
+  for (const loudnessSource of ['usb', 'removed', false, null]) {
+    expect(() => checkScene(Object.assign(template(), { loudnessSource }))).toThrow('响度')
+  }
 })
 it('keeps correct entries and backs up the exact bytes of a partially damaged library', () => {
   const good = template()

@@ -21,6 +21,7 @@ class Session {
     bool muted() const { return engine.panic.load(); }
     void miniState(bool horizontal);
     int pins() const;
+    bool monitoring() const { return last["loudnessSource"].toString().isNotEmpty(); }
     bool ready() const { return plan != nullptr; }
     unsigned long long frames() const { return engine.rendered.load(); }
 
@@ -55,6 +56,7 @@ class Session {
     std::jthread audio;
     double lastDevices = 0;
     double lastTelemetry = 0;
+    double lastLoudness = 0;
     bool horizontal = false;
     bool subscribed = false;
 };

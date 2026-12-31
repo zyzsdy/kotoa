@@ -406,7 +406,50 @@ Plan::Plan(Graph input, const Connect& connect, const Instantiate& instantiate) 
             allocate(w.compensation, extra, rate, w.to->spec->id);
             wireDelays.emplace(graph.wires[w.index].id, extra);
         }
+    selectLoudness(graph.loudnessSource, true);
     setSends(graph, true);
+}
+
+void Plan::selectLoudness(const Id& id, bool reset) {
+    Stage* stage = nullptr;
+    if (!id.empty()) {
+        const auto it = nodeById.find(id);
+        if (it == nodeById.end() || it->second->spec->kind == Kind::source)
+            throw GraphError("响度监视来源无效", {id});
+        stage = it->second;
+    }
+    if (selected.stage == stage && !reset) return;
+    selected.stage = stage;
+    resetLoudness();
+}
+
+void Plan::resetLoudness() noexcept {
+    ++selected.generation;
+    targets.writable() = selected;
+    targets.publish();
+}
+
+const LoudnessFrame* Plan::loudness() noexcept {
+    const auto& frame = monitor.read();
+    return selected.stage && frame.generation == selected.generation ? &frame : nullptr;
+}
+
+void Plan::measureLoudness() noexcept {
+    const auto& target = targets.read();
+    const auto* stage = target.stage;
+    if (!stage) return;
+    const auto* port = stage->port.get();
+    const auto connection = port ? port->connection.load() : 0;
+    const bool ready = !port || (stage->attached && stage->connection.load() == connection && port->ready);
+    if (measuring != target.generation || ready != available || monitoredConnection != connection) {
+        measuring = target.generation;
+        available = ready;
+        monitoredConnection = connection;
+        monitor.reset(stage->spec->rate, measuring, ready);
+    }
+    // Post sends never mutate main. Output references have already summed,
+    // faded and passed the panic gate in Endpoint::finish. Count that sum once.
+    if (ready) monitor.process(port ? port->data : stage->main, stage->frames);
 }
 
 Parameters& Plan::params(const Id& node) const {
@@ -482,6 +525,7 @@ void Plan::setControls(const Graph& next, bool recall) {
     if (!structurallyEqual(next)) throw GraphError("拓扑已改变");
     for (const auto& n : next.nodes) validateControl(n);
     for (const auto& w : next.wires) validateLevel(w);
+    selectLoudness(next.loudnessSource, recall);
     setSends(next, recall);
     for (const auto& n : next.nodes) {
         auto& stage = *nodeById.at(n.id);
@@ -668,6 +712,7 @@ void Engine::process(int count) noexcept {
     if (old) old->plan->render(tick, count, progress, true, silent);
     if (current) current->plan->render(tick, count, progress, false, silent);
     if (current) current->plan->commit(tick, count, silent, smooth);
+    if (current) current->plan->measureLoudness();
     if (old) old->plan->commit(tick, count, silent);
     progress = std::min(fadeFrames, progress + count);
     if (old && progress == fadeFrames) {

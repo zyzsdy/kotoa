@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react'
 import { native, send } from './bridge'
+import { orderedMixers } from './geometry'
 import { AsioSetup, AsioStats, useAsioChoice } from './Asio'
 import { channelModes, modeDescription, modeName } from './builtins'
 import { EffectPicker } from './EffectPicker'
@@ -28,6 +29,7 @@ import { channelLabels, NodeIcon, openEffect, rename, Resume, tint } from './Con
 import { WireOptions } from './Inspector'
 import {
   nameOf,
+  miniMixerIds,
   incoming,
   isNative,
   isVirtual,
@@ -567,6 +569,47 @@ function ChannelMenu({ node: n, trigger }: { node: Track; trigger: HTMLButtonEle
   )
 }
 
+function MiniMixerMenu() {
+  const { scene } = useStudio()
+  const mixers = orderedMixers(scene)
+  const shown = miniMixerIds(scene)
+  const setList = (ids?: string[]) =>
+    edit((s) => {
+      if (ids) s.miniMixers = ids
+      else delete s.miniMixers
+    }, false)
+  return (
+    <>
+      <h3>{tr('悬浮条通道')}</h3>
+      <button autoFocus className="menu-row" aria-pressed={!scene.miniMixers} onClick={() => setList()}>
+        {tr('跟随控台图钉')}
+        {!scene.miniMixers && <Check />}
+      </button>
+      <hr />
+      {mixers.map((n) => (
+        <label key={n.id} className="menu-row" style={tint(n.color)}>
+          <input
+            type="checkbox"
+            checked={shown.has(n.id)}
+            onChange={(e) => {
+              const next = new Set(shown)
+              if (e.target.checked) next.add(n.id)
+              else next.delete(n.id)
+              setList([...next])
+            }}
+          />
+          <i className="led" />
+          <span>{nameOf(n)}</span>
+        </label>
+      ))}
+      <div className="mini-bulk">
+        <button onClick={() => setList(mixers.map((n) => n.id))}>{tr('全部显示')}</button>
+        <button onClick={() => setList([])}>{tr('全部隐藏')}</button>
+      </div>
+    </>
+  )
+}
+
 export function Menus() {
   const s = useStudio()
   const m = s.menu
@@ -577,7 +620,7 @@ export function Menus() {
     const position = () => {
       const w = node.offsetWidth,
         h = node.offsetHeight
-      const trigger = m.kind === 'channels' && m.trigger.getBoundingClientRect()
+      const trigger = 'trigger' in m && m.trigger.getBoundingClientRect()
       const x = trigger ? trigger.right - w : m.x
       const y = trigger
         ? trigger.bottom + h + 12 > innerHeight
@@ -604,7 +647,7 @@ export function Menus() {
     const outside = (e: Event) => {
       const menu = read().menu
       if (!menu || el.current?.contains(e.target as Element)) return
-      if (menu.kind === 'channels' && menu.trigger.contains(e.target as Element)) return
+      if ('trigger' in menu && menu.trigger.contains(e.target as Element)) return
       // Dismissing on pointerdown unmounts inline editors before their
       // normal blur. Commit the edit even if focus moved to a form button.
       const focused = document.activeElement
@@ -625,6 +668,8 @@ export function Menus() {
         return <Health />
       case 'connections':
         return <Connections />
+      case 'miniMixers':
+        return <MiniMixerMenu />
       case 'channels': {
         const n = nodeOf(s.scene, m.node)
         return n && <ChannelMenu node={n} trigger={m.trigger} />
@@ -684,6 +729,14 @@ export function Menus() {
     <div
       ref={el}
       role={m.kind === 'channels' ? undefined : 'dialog'}
+      aria-label={m.kind === 'miniMixers' ? tr('悬浮条通道') : undefined}
+      onKeyDown={(e) => {
+        if (m.kind === 'miniMixers' && e.key === 'Escape') {
+          e.stopPropagation()
+          close()
+          m.trigger.focus({ preventScroll: true })
+        }
+      }}
       className={'popover ' + m.kind}
       key={m.kind}
     >

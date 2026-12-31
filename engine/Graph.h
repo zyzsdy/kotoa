@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "Dsp.h"
+#include "Loudness.h"
 #include <functional>
 #include <stdexcept>
 #include <unordered_map>
@@ -37,6 +38,7 @@ constexpr int maxWires = 2048;
 struct Graph {
     std::vector<Node> nodes;
     std::vector<Wire> wires;
+    Id loudnessSource;
 };
 
 struct GraphError : std::runtime_error {
@@ -103,6 +105,8 @@ class Plan {
     bool structurallyEqual(const Graph& next) const;
     void setControls(const Graph& next, bool recall = false);
     void attachPorts() noexcept;
+    void resetLoudness() noexcept;
+    const LoudnessFrame* loudness() noexcept;
 
   private:
     friend class Engine;
@@ -115,6 +119,18 @@ class Plan {
     std::unordered_map<Id, Processor*> slotById;
     std::unordered_map<Id, int> wireDelays;
     ControlExchange<std::array<float, maxWires>> sendLevels;
+    struct Target {
+        Stage* stage = nullptr;
+        unsigned generation = 0;
+    };
+    ControlExchange<Target> targets;
+    Target selected; // Control thread only.
+    Loudness monitor;
+    unsigned measuring = 0;
+    bool available = false;
+    std::uint64_t monitoredConnection = 0;
+    void selectLoudness(const Id&, bool reset);
+    void measureLoudness() noexcept;
     void setSends(const Graph&, bool recall);
     std::uint64_t nextTick = UINT64_MAX;
     void render(std::uint64_t clock, int frames, int progress, bool leaving, bool panic) noexcept;

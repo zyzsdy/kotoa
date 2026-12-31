@@ -7,6 +7,7 @@ import {
   send,
   type AsioState,
   type HostMessage,
+  type LoudnessFrame,
   type SkippedModule,
 } from './bridge'
 import { exportStorage, storageError } from './preferences'
@@ -45,6 +46,7 @@ type Popup =
   | { kind: 'context'; node: string; slot?: string }
   | { kind: 'plugins'; node: string; replace?: string }
   | { kind: 'channels'; node: string; trigger: HTMLButtonElement }
+  | { kind: 'miniMixers'; trigger: HTMLButtonElement }
   | { kind: 'wire'; id: string }
   | { kind: 'aux'; wire: Wire }
   | { kind: 'settings'; node: string; slot: string }
@@ -170,12 +172,23 @@ export function useStudio() {
   return useSyncExternalStore(subscribe, read)
 }
 export function patch(p: Partial<State>) {
+  if (p.scene && (p.scene.id !== state.scene.id || p.scene.loudnessSource !== state.scene.loudnessSource))
+    loudness = undefined
   state = { ...state, ...p }
   visible = !state.held.length
     ? state
     : { ...state, scene: p.scene || p.held ? overlay(state.scene, state.held) : visible.scene }
   listeners.forEach((f) => f())
 }
+let loudness: LoudnessFrame | undefined
+const loudnessListeners = new Set<() => void>()
+const subscribeLoudness = (fn: () => void) => {
+  loudnessListeners.add(fn)
+  return () => {
+    loudnessListeners.delete(fn)
+  }
+}
+export const useLoudness = () => useSyncExternalStore(subscribeLoudness, () => loudness)
 let health = { cpu: 0, drops: 0, late: 0, timerFrames: 0, clip: false }
 const healthListeners = new Set<() => void>()
 export const useHealth = () =>
@@ -495,6 +508,8 @@ export function removeSelected() {
   if (
     edit((s) => {
       s.nodes = s.nodes.filter((n) => !selected.includes(n.id))
+      if (s.loudnessSource && selected.includes(s.loudnessSource)) s.loudnessSource = ''
+      if (s.miniMixers) s.miniMixers = s.miniMixers.filter((id) => !selected.includes(id))
       pruneExclusive(s)
       s.wires = s.wires.filter((w) => !selected.includes(w.from) && !selected.includes(w.to))
     })
@@ -545,7 +560,12 @@ export function addNode(d?: Device, original?: Track) {
     y: original?.y ?? (kind === 'source' ? 48 : kind === 'destination' ? 688 : 176),
   })
   freePlace(n, state.scene.nodes)
-  if (edit((s) => s.nodes.push(n))) {
+  if (
+    edit((s) => {
+      s.nodes.push(n)
+      if (s.loudnessSource === undefined && kind === 'mixer' && !group.length) s.loudnessSource = n.id
+    })
+  ) {
     select([n.id])
     fit()
   }
@@ -613,6 +633,8 @@ export function createScene(copy: boolean) {
         scene.asioEnabled = original.asioEnabled
         scene.asioRate = original.asioRate
         scene.asioBuffer = original.asioBuffer
+        scene.loudnessSource = original.loudnessSource
+        if (original.miniMixers) scene.miniMixers = [...original.miniMixers]
         if (original.wasapiExclusive) scene.wasapiExclusive = structuredClone(original.wasapiExclusive)
         scene.nodes = structuredClone(original.nodes)
         scene.wires = structuredClone(original.wires)
@@ -627,6 +649,7 @@ export function useTemplate(call: boolean) {
     edit((s) => {
       Object.assign(s, template(call), { id: s.id, name: s.name, preset: s.preset })
       delete s.wasapiExclusive
+      delete s.miniMixers
     })
   )
     fit()
@@ -642,6 +665,11 @@ function receive(msg: HostMessage) {
       return shortcutMessage(msg)
     case 'meters': {
       dispatch(msg.levels)
+      const frame = msg.loudness
+      if (frame && frame.scene === state.scene.id && frame.id === state.scene.loudnessSource) {
+        loudness = frame
+        loudnessListeners.forEach((fn) => fn())
+      }
       const timerFrames = msg.timerFrames ?? 0
       if (timerFrames !== health.timerFrames || performance.now() - lastHealth > 250) {
         lastHealth = performance.now()

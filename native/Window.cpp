@@ -120,6 +120,7 @@ struct Desktop {
     NOTIFYICONDATAW tray{};
     bool barVisible = false, horizontal = false, running = true, trayAdded = false;
     int pinCount = 0, exitCode = 0;
+    bool barMonitor = false;
     int opacity = 249, opacityGoal = 249;
     ULONGLONG started = GetTickCount64(), readyAt = 0;
     int phase = 0, captured = 0, telemetry = 0;
@@ -304,8 +305,10 @@ struct Desktop {
         auto r = info.rcWork;
         const int d = GetDpiForWindow(mini.hwnd);
         pinCount = session->pins();
-        auto w = MulDiv(horizontal ? 155 + pinCount * 148 : 88, d, 96);
-        auto h = MulDiv(horizontal ? 64 : 150 + pinCount * 79, d, 96);
+        barMonitor = session->monitoring();
+        auto w = MulDiv(horizontal ? 164 + pinCount * 180 + (barMonitor ? 206 : 0) : (barMonitor ? 110 : 88),
+                        d, 96);
+        auto h = MulDiv(horizontal ? 64 : 150 + pinCount * 79 + (barMonitor ? 103 : 0), d, 96);
         w = std::min(w, int(r.right - r.left));
         h = std::min(h, int(r.bottom - r.top));
         auto left = std::clamp(old.left, r.left, r.right - w);
@@ -518,7 +521,7 @@ struct Desktop {
                       action == "inspectAsio" || action == "asioPanel"))
             return;
         session->command(msg);
-        if (barVisible && session->pins() != pinCount) snapBar();
+        if (barVisible && (session->pins() != pinCount || session->monitoring() != barMonitor)) snapBar();
     }
     void send(const Value& value) {
         if (!running) return;

@@ -119,9 +119,33 @@ void runMixerEdits() {
     }
     session.miniState(false);
     CHECK(parseScene(mini).nodes[1].solo && parseScene(mini).wires[1].sendLevel == 0);
+    put(wire, "sendLevel", 1);
+    put(scene, "loudnessSource", "out");
+    put(scene, "miniMixers", array());
+    sync(++tx);
+    CHECK(int(ack["tx"]) == tx && session.pins() == 0 && session.monitoring());
+    CHECK(mini["loudnessSource"] == "out" && mini["miniMixers"].isArray());
+    put(n, "pinned", false);
+    put(scene, "miniMixers", juce::JSON::parse(R"(["fx"])"));
+    sync(++tx);
+    CHECK(int(ack["tx"]) == tx && session.pins() == 1);
+    for (const auto* bad : {R"(["fx","fx"])", R"(["source"])", R"(["out"])", R"(["gone"])", "false"}) {
+        put(scene, "miniMixers", juce::JSON::parse(bad));
+        sync(++tx);
+        CHECK(int(reject["tx"]) == tx && session.pins() == 1);
+    }
+    put(scene, "miniMixers", array());
+    for (const auto& bad : {Value("source"), Value("gone"), Value(2), Value()}) {
+        put(scene, "loudnessSource", bad);
+        sync(++tx);
+        CHECK(int(reject["tx"]) == tx && session.pins() == 1);
+    }
+    put(scene, "loudnessSource", "");
+    sync(++tx);
+    CHECK(int(ack["tx"]) == tx && !session.monitoring());
 }
 void runSession() {
-    Value ack, reject, devices, meters, err, safety, mini;
+    Value ack, reject, devices, meters, err, safety, mini, loudness;
     auto post = [&](const Value& msg) {
         const auto type = str(msg["type"]);
         if (type == "ack")
@@ -130,9 +154,10 @@ void runSession() {
             reject = msg;
         else if (type == "devices")
             devices = msg;
-        else if (type == "meters")
+        else if (type == "meters") {
             meters = msg;
-        else if (type == "error")
+            if (msg.hasProperty("loudness")) loudness = msg["loudness"];
+        } else if (type == "error")
             err = msg;
         else if (type == "safety")
             safety = msg;
@@ -180,6 +205,7 @@ void runSession() {
     CHECK(count == 1);
 
     auto scene = simpleScene();
+    put(scene, "loudnessSource", "fx");
     auto sync = [&](int tx) { session.command(object({{"type", "sync"}, {"scene", scene}, {"tx", tx}})); };
     sync(1);
     count = 0;
@@ -189,6 +215,16 @@ void runSession() {
     CHECK(int(ack["tx"]) == 1 && session.pins() == 1);
     CHECK(double(ack["latency"]["out"]) > 1.4);
     next();
+    CHECK(loudness["id"] == "fx" && loudness["scene"] == "test" && bool(loudness["available"]));
+    CHECK(loudness["history"].isArray() && double(loudness["truePeak"]) == -120.);
+    for (int i = 0; i < 32 && !loudness["history"].size(); ++i) next();
+    CHECK(loudness["history"].size() && int(loudness["history"][0]) == -1200);
+    session.command(object({{"type", "resetLoudness"}, {"sceneId", "previous"}, {"id", "fx"}}));
+    next();
+    CHECK(loudness["history"].size() > 0);
+    session.command(object({{"type", "resetLoudness"}, {"sceneId", "test"}, {"id", "fx"}}));
+    next();
+    CHECK(bool(loudness["available"]) && !loudness["history"].size());
     CHECK(level("out") == -120. && level("source") == -120.);
     scene["wires"].getArray()->add(object({{"id", "cycle"}, {"from", "fx"}, {"to", "fx"}, {"tap", "post"}}));
     sync(2);

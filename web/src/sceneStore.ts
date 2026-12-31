@@ -175,6 +175,8 @@ export function readScenes(storage: Pick<Storage, 'getItem' | 'setItem'>) {
               checkScene(scene)
             }
             upgradeLayout(scene)
+            if (scene.loudnessSource === undefined && nodeOf(scene, 'master')?.kind === 'mixer')
+              scene.loudnessSource = 'master'
             if (seen.has(scene.id)) throw Error()
             scenes.push(scene)
             seen.add(scene.id)

@@ -1119,6 +1119,91 @@ test('aux menu binds to chosen bus and destination has no signal generator', asy
     await p.evaluate(() => window.calls.some((c) => ['live', 'test', 'stopTest'].includes(c.type))),
   ).toBe(false)
 })
+test('live loudness follows one host stream, resets on selection and shares its history with the bar', async ({
+  page: p,
+}) => {
+  const scene = await p.evaluate(() => window.calls.at(-1)!.scene)
+  const frame = {
+    scene: scene.id,
+    id: 'master',
+    available: true as const,
+    intervals: 80,
+    shortTerm: -15.2,
+    momentary: -17.1,
+    truePeak: -0.5,
+    maximum: 0.3,
+    history: [-165, -150, -152],
+  }
+  const meters = { type: 'meters' as const, cpu: 0, drops: 0, levels: [] }
+  await reply(p, { ...meters, loudness: frame })
+  await p.getByText('直播控台', { exact: true }).click()
+  const select = p.locator('.loud-source select')
+  const stats = p.locator('.loud-stat strong')
+  const curve = p.locator('.loud-history polyline')
+  await expect(select.locator('option')).toHaveCount(9)
+  await expect(select.locator('[value=usb]')).toHaveCount(0)
+  await expect(stats).toHaveText(['-15.2', '-17.1', '-0.5', '+0.3'])
+  await expect(stats.nth(2)).toHaveClass('near')
+  await expect(stats.last()).toHaveClass('over')
+  await expect(curve).toHaveAttribute('points', '298,165 299,150 300,152')
+  const chart = p.locator('.loud-history svg')
+  const bounds = (await chart.boundingBox())!
+  await p.mouse.move(Math.round(bounds.x + (bounds.width * 299) / 300), bounds.y + 20)
+  await expect(p.getByRole('tooltip')).toContainText('-0.2 s · -15.0 LUFS')
+  await p.locator('.loud-source button').click()
+  expect(await p.evaluate(() => window.calls.at(-1))).toEqual({
+    type: 'resetLoudness',
+    sceneId: scene.id,
+    id: 'master',
+  })
+  await select.selectOption('obs')
+  await reply(p, { ...meters, loudness: frame })
+  await reply(p, { ...meters, loudness: { ...frame, id: 'obs', scene: 'earlier' } })
+  await expect(stats).toHaveText(['—', '—', '—', '—'])
+  await expect(curve).toHaveCount(0)
+  const output = { ...frame, id: 'obs' }
+  await reply(p, { ...meters, loudness: { ...output, intervals: 5, history: [] } })
+  await expect(stats).toHaveText(['—', '-17.1', '-0.5', '+0.3'])
+  await reply(p, { ...meters, loudness: output })
+  await expect(stats.first()).toHaveText('-15.2')
+  await p.locator('.mini-choose').click()
+  await p.locator('.miniMixers').getByText('全部隐藏').click()
+  const filtered = await p.evaluate(() => window.calls.at(-1)!.scene)
+  expect(filtered.nodes).toEqual(scene.nodes)
+  expect(filtered.wires).toEqual(scene.wires)
+  expect(filtered.loudnessSource).toBe('obs')
+  await p.goto('/?mini')
+  for (const horizontal of [false, true]) {
+    await p.setViewportSize(horizontal ? { width: 370, height: 64 } : { width: 110, height: 253 })
+    await reply(p, { type: 'miniState', scene: filtered, panic: false, horizontal })
+    await reply(p, { ...meters, loudness: output })
+    await expect(p.locator('.mini-track')).toHaveCount(0)
+    await expect(p.locator('.mini-loudness b')).toHaveText('OBS 直播间')
+    await expect(stats).toHaveText(['-15.2', '-0.5'])
+    await expect(curve).toHaveAttribute('points', '298,165 299,150 300,152')
+    await expect(p.locator('.panic')).toBeInViewport({ ratio: 1 })
+    await expect(p.locator('.restore')).toBeInViewport({ ratio: 1 })
+    expect(
+      await p.locator('.loud-history svg').evaluate((el) => {
+        const chart = el.getBoundingClientRect()
+        const panel = el.closest('.mini-loudness')!.getBoundingClientRect()
+        return chart.height > 10 && chart.bottom <= panel.bottom && chart.right <= panel.right
+      }),
+    ).toBe(true)
+  }
+  await reply(p, { ...meters, loudness: { scene: scene.id, id: 'obs', available: false } })
+  await expect(p.locator('.loud-history')).toHaveText('不可用')
+  await expect(curve).toHaveCount(0)
+  await reply(p, {
+    type: 'miniState',
+    scene: { ...filtered, miniMixers: ['monitor', 'voice'], loudnessSource: '' },
+    panic: false,
+    horizontal: false,
+  })
+  await expect(p.locator('.mini-loudness')).toHaveCount(0)
+  await expect(p.locator('.mini-name')).toHaveText(['人声', '耳机监听'])
+})
+
 test('mini-bar reflects the host and forwards fine/coarse gain changes without a second scene', async ({
   page: p,
 }) => {

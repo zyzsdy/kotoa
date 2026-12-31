@@ -16,6 +16,7 @@
 - [Devices.cpp](../native/Devices.cpp) 在单独线程打开 WASAPI 端点，物理输入和输出默认共享，可分别选择独占。枚举、场景绑定和真正打开音频流分开执行。应用音频、物理设备与 OBS 输出在各后端下均可配合使用。后端管理的原始端点不会同时列为普通输入和输出，避免绕过逻辑路由造成回授。
 - [物理设备格式](https://learn.microsoft.com/en-us/windows/win32/coreaudio/pkey-audioengine-deviceformat)来自 Windows 的共享模式端点属性。只读取属性不会启动采集。共享连接时用 [GetMixFormat](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-getmixformat) 判断音频引擎声道数，也可在端点未提供属性时补充显示。共享模式请求 48 kHz 浮点流。单声道输入在进入路由图前复制到双侧，单声道输出在所有引用求和后取左右平均。两声道及以上设备请求立体声流，交给 WASAPI 做格式转换。
 - [声道控制](../engine/Graph.cpp) 在每张设备卡片单独生效。双声道麦克风的原始峰值在提取或合并之前测量。报告两个声道的接口可能只接了一支话筒，短时间一侧安静也可能是正常的立体声内容，因此不根据静音自动改路由。
+- [响度监视器](../engine/Loudness.cpp) 读取一路推子后立体声总线或同一端点汇总后的输出缓冲，位置在后端限幅、单声道折叠和设备采样率转换之前。按 [ITU-R BS.1770-5](https://www.itu.int/rec/R-REC-BS.1770-5-202311-I/en) 做 K 加权，两个声道的能量相加。每 100 ms 更新一次 [EBU Tech 3341](https://tech.ebu.ch/docs/tech/tech3341.pdf) 所述的 400 ms 和 3 s 无门限滑窗。真峰值取原采样点和 4 倍插值点的最大绝对值。控台和悬浮条共用快照，历史只存响度值。离线用例 `live-loudness` 覆盖两种内部采样率、采样间过载、共用输出和静音。
 - [场景存储](../web/src/sceneStore.ts) 先备份再迁移可辨识的 0.1 预设。原始副本在 WebView2 本地存储的 `kotoa.scenes.v1.v01.<时间>`。保留自定义的测试驱动路由。当前后端保存在场景的 `backend` 中。关闭虚拟后端仅停止虚拟跳线。重新启用时释放新后端接管的 WASAPI 端点，保留其他连接。直接在两个虚拟后端之间切换时，释放所有旧连接，保留节点、插件和连线，等待逐路确认。
 
 | 场景后端 | Kotoa 输入 | Kotoa 输出 | 运行条件 |

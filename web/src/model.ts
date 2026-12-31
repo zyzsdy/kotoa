@@ -67,6 +67,8 @@ export type Wire = {
 }
 export type Scene = {
   shortcuts?: Shortcut[]
+  loudnessSource?: string // Empty explicitly stops monitoring.
+  miniMixers?: string[] // Absent follows pins. An empty list hides all mixers.
   id: string
   backend: Backend
   asioEnabled?: boolean // Older scenes allowed ASIO without an explicit switch.
@@ -224,6 +226,8 @@ export const dbText = (db: number) =>
   db <= -60 ? '−∞ dB' : (db > 0 ? '+' : '') + db.toFixed(Number.isInteger(db * 10) ? 1 : 2) + ' dB'
 export const limitDb = (db: number) => Math.max(-60, Math.min(12, Math.round(db * 10) / 10))
 export const nodeOf = (scene: Scene, id: string) => scene.nodes.find((n) => n.id === id)!
+export const miniMixerIds = (scene: Scene) =>
+  new Set(scene.miniMixers ?? scene.nodes.filter((n) => n.kind === 'mixer' && n.pinned).map((n) => n.id))
 export const outgoing = (scene: Scene, id: string) => scene.wires.filter((w) => w.from === id)
 export const incoming = (scene: Scene, id: string) => scene.wires.filter((w) => w.to === id)
 export const sendLevel = (w: Wire) => w.sendLevel ?? 1
@@ -301,6 +305,7 @@ export function newScene(name: string): Scene {
 }
 export function template(call = true): Scene {
   const scene = newScene(call ? '日常连麦直播' : '单人游戏直播')
+  scene.loudnessSource = 'master'
   if (call) scene.backend = 'cable'
   scene.preset = true
   const add = (
@@ -406,6 +411,17 @@ export function checkScene(scene: Scene) {
   )
     throw Error(tr('ASIO 采样率无效'))
   if (scene.nodes.length > 256 || scene.wires.length > 2048) throw Error(tr('场景超过容量上限'))
+  if (
+    scene.loudnessSource !== undefined &&
+    scene.loudnessSource !== '' &&
+    !scene.nodes.some((n) => n.id === scene.loudnessSource && n.kind !== 'source')
+  )
+    throw Error(tr('响度监视来源无效'))
+  if (scene.miniMixers !== undefined) {
+    const mixers = new Set(scene.nodes.filter((n) => n.kind === 'mixer').map((n) => n.id))
+    if (!Array.isArray(scene.miniMixers) || !scene.miniMixers.every((id) => mixers.delete(id)))
+      throw Error(tr('悬浮条通道设置无效'))
+  }
   for (const n of scene.nodes) {
     add(n.id)
     if (n.solo !== undefined && (typeof n.solo !== 'boolean' || (n.solo && n.kind !== 'mixer')))

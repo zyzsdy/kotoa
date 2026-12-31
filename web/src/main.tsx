@@ -1,5 +1,5 @@
 import { tr } from './i18n'
-import { useEffect } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   Activity,
@@ -37,7 +37,6 @@ import { Logo } from './Controls'
 import { Inspector } from './Inspector'
 import { nameOf, backendNames, isProcess } from './model'
 import { Dialog, Menus } from './Menus'
-import { Live, MiniBar } from './Live'
 import {
   canUndo,
   clearSolo,
@@ -57,6 +56,15 @@ import {
   useHealth,
   useStudio,
 } from './studio'
+
+const LiveView = lazy(() => import('./Live'))
+function Live() {
+  return (
+    <Suspense fallback={null}>
+      <LiveView />
+    </Suspense>
+  )
+}
 
 function EngineHealth() {
   const s = useStudio()
@@ -319,7 +327,7 @@ function Workspace() {
   usePreferences()
   return (
     <>
-      {mini ? <MiniBar /> : <App />}
+      {mini ? <Live /> : <App />}
       <Tooltip />
     </>
   )

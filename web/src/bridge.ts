@@ -12,6 +12,18 @@ export type MeterFrame = [
   inputR?: number,
 ]
 export type SkippedModule = { path: string; reason: string }
+export type LoudnessFrame = { scene: string; id: string } & (
+  | { available: false }
+  | {
+      available: true
+      intervals: number
+      momentary: number
+      shortTerm: number
+      truePeak: number
+      maximum: number
+      history: number[] // Tenths of a LUFS, oldest first, five per second.
+    }
+)
 export type AsioState = {
   drivers: {
     id: string
@@ -51,7 +63,15 @@ export type HostMessage =
       keyboard: boolean
       pads: number[]
     }
-  | { type: 'meters'; levels: MeterFrame[]; cpu: number; drops: number; late?: number; timerFrames?: number }
+  | {
+      type: 'meters'
+      levels: MeterFrame[]
+      loudness?: LoudnessFrame
+      cpu: number
+      drops: number
+      late?: number
+      timerFrames?: number
+    }
   | { type: 'pluginProgress'; scanning: string }
   | {
       type: 'catalog'

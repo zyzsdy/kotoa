@@ -118,6 +118,22 @@ Graph parseScene(const Value& scene) {
         }
         graph.nodes.push_back(std::move(n));
     }
+    if (scene.hasProperty("loudnessSource")) {
+        graph.loudnessSource = str(scene["loudnessSource"]);
+        if (!scene["loudnessSource"].isString() ||
+            (!graph.loudnessSource.empty() &&
+             std::none_of(graph.nodes.begin(), graph.nodes.end(), [&](const auto& node) {
+                 return node.id == graph.loudnessSource && node.kind != Kind::source;
+             })))
+            throw GraphError("响度监视来源无效");
+    }
+    if (scene.hasProperty("miniMixers")) {
+        std::set<Id> mixers;
+        for (const auto& n : graph.nodes)
+            if (n.kind == Kind::mixer) mixers.insert(n.id);
+        for (const auto& id : items(scene["miniMixers"], 256))
+            if (!id.isString() || !mixers.erase(str(id))) throw GraphError("悬浮条通道设置无效");
+    }
     for (const auto& wire : items(scene["wires"], maxWires)) {
         Wire w{str(wire["id"]),  str(wire["from"]),   str(wire["to"]),
                str(wire["tap"]), str(wire["plugin"]), int(wire["bus"])};
@@ -535,6 +551,10 @@ void Session::command(const Value& msg) {
                 devices.forget(removed);
                 plugins.deleteStates(removed, graph);
             }
+        } else if (action == "resetLoudness" && plan && str(msg["sceneId"]) == sceneId &&
+                   id == str(last["loudnessSource"])) {
+            plan->resetLoudness();
+            lastLoudness = 0;
         } else if (action == "clearClip" && plan) {
             for (const auto& n : plan->config().nodes)
                 if (id.empty() || n.id == id) plan->params(n.id).meter.clip = false;
@@ -547,6 +567,7 @@ void Session::command(const Value& msg) {
 }
 
 int Session::pins() const {
+    if (last["miniMixers"].isArray()) return last["miniMixers"].size();
     int count = 0;
     if (const auto* list = last["nodes"].getArray())
         for (const auto& n : *list)
@@ -576,12 +597,38 @@ void Session::meters() {
                 for (auto& peak : m.inputPeak) values.append(decibels(peak.exchange(0.f)));
             levels.append(values);
         }
-    post(object({{"type", "meters"},
-                 {"levels", levels},
-                 {"timerFrames", clockStopped || clock.externalFrames ? 0 : int(clock.renderFrames.load())},
-                 {"cpu", clock.cpu.load()},
-                 {"late", int(clock.late.load())},
-                 {"drops", int(clock.late.load() + devices.errors())}}));
+    auto message =
+        object({{"type", "meters"},
+                {"levels", levels},
+                {"timerFrames", clockStopped || clock.externalFrames ? 0 : int(clock.renderFrames.load())},
+                {"cpu", clock.cpu.load()},
+                {"late", int(clock.late.load())},
+                {"drops", int(clock.late.load() + devices.errors())}});
+    // Ship one complete, bounded history to both WebViews. Opening the bar or
+    // returning from the canvas never starts a second measurement timeline.
+    if (plan && monitoring() && lastTelemetry - lastLoudness >= 99.) {
+        lastLoudness = lastTelemetry;
+        const auto* frame = plan->loudness();
+        auto data = object({{"scene", Text(sceneId)},
+                            {"id", last["loudnessSource"]},
+                            {"available", !clockStopped && frame && frame->available}});
+        if (!clockStopped && frame && frame->available) {
+            put(data, "intervals", juce::int64(frame->intervals));
+            put(data, "momentary", frame->momentary);
+            put(data, "shortTerm", frame->shortTerm);
+            put(data, "truePeak", frame->truePeak);
+            put(data, "maximum", frame->maximum);
+            auto history = array();
+            history.getArray()->ensureStorageAllocated(frame->size);
+            for (int i = frame->size; i > 0; --i) {
+                const auto index = (frame->head + LoudnessFrame::capacity - i) % LoudnessFrame::capacity;
+                history.append(int(std::round(frame->history[index] * 10)));
+            }
+            put(data, "history", history);
+        }
+        put(message, "loudness", data);
+    }
+    post(message);
 }
 void Session::tick() {
     engine.collect();
