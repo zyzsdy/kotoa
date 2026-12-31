@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#070b14" />
+    <title>Kotoa · Windows 开源音频路由与直播混音台</title>
+    <meta
+      name="description"
+      content="在 Kotoa 的路由画布上连接麦克风、音乐和游戏，分别控制 OBS、耳机和语音通话的混音。免费开源，支持 VST3、ASIO 和 WASAPI。"
+    />
+    <link rel="canonical" href="https://kotoa.ikp.yt/" />
+    <meta property="og:title" content="Kotoa · Windows 开源音频路由与直播混音台" />
+    <meta property="og:image" content="https://kotoa.ikp.yt/img/canvas-zh.png" />
+    <meta property="og:url" content="https://kotoa.ikp.yt/" />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="mark.svg" />
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="site.js"></script>
+  </head>
+  <body id="top">
+    <svg
+      width="0"
+      height="0"
+      style="position: absolute"
+      aria-hidden="true"
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <symbol id="github" viewBox="0 0 24 24">
+        <path
+          fill="currentColor"
+          stroke="none"
+          d="M12 .6a11.7 11.7 0 0 0-3.7 22.8c.58.1.8-.25.8-.56v-2.17c-3.26.71-3.95-1.38-3.95-1.38-.54-1.35-1.3-1.71-1.3-1.71-1.06-.72.08-.71.08-.71 1.18.08 1.8 1.21 1.8 1.21 1.05 1.8 2.75 1.28 3.42.98.1-.76.4-1.28.74-1.58-2.6-.3-5.33-1.3-5.33-5.78 0-1.28.46-2.33 1.21-3.15-.12-.3-.52-1.49.12-3.11 0 0 .98-.32 3.22 1.2a11.2 11.2 0 0 1 5.86 0c2.23-1.52 3.21-1.2 3.21-1.2.64 1.62.24 2.81.12 3.11a4.55 4.55 0 0 1 1.21 3.15c0 4.5-2.74 5.48-5.35 5.77.42.37.8 1.08.8 2.17v3.2c0 .31.2.67.81.56A11.7 11.7 0 0 0 12 .6Z"
+        />
+      </symbol>
+      <symbol id="win" viewBox="0 0 24 24">
+        <path
+          fill="currentColor"
+          stroke="none"
+          d="M1 1h10v10H1zm12 0h10v10H13zM1 13h10v10H1zm12 0h10v10H13z"
+        />
+      </symbol>
+      <symbol id="arrow" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12" /></symbol>
+      <symbol id="book" viewBox="0 0 24 24">
+        <path d="M12 6Q8 3 2 5v15q6-2 10 1 4-3 10-1V5q-6-2-10 1v15" />
+      </symbol>
+      <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M3 16v4h18v-4" /></symbol>
+    </svg>
+    <header>
+      <a class="brand" href="#top"><img src="mark.svg" width="36" height="36" alt="" />Kotoa</a>
+      <nav>
+        <a href="#features" data-t="features">功能介绍</a>
+        <a href="#download" data-t="download">下载</a>
+        <a href="#faq" data-t="faq">常见问题</a>
+        <a href="https://github.com/zyzsdy/kotoa/blob/main/docs/quick-start.md"
+          ><span data-t="docs">使用文档</span><svg><use href="#arrow" /></svg
+        ></a>
+      </nav>
+      <div class="tools">
+        <label
+          ><svg viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="10" />
+            <ellipse cx="12" cy="12" rx="4" ry="10" />
+            <path d="M2 12h20" /></svg
+          ><span id="language">简体中文</span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg>
+          <select aria-label="Language / 语言 / 言語">
+            <option value="zh">简体中文</option>
+            <option value="en">English</option>
+            <option value="ja">日本語</option>
+          </select>
+        </label>
+        <a href="https://github.com/zyzsdy/kotoa" aria-label="GitHub"
+          ><svg><use href="#github" /></svg>GitHub</a
+        >
+        <button id="menu" aria-expanded="false" aria-label="Menu / 菜单 / メニュー">
+          <svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18" /></svg>
+        </button>
+      </div>
+    </header>
+    <main>
+      <section class="hero">
+        <canvas id="wave" aria-hidden="true"></canvas>
+        <a class="version" href="https://github.com/zyzsdy/kotoa/releases/tag/v0.4.0"
+          ><i></i><span data-t="release">Kotoa v0.4.0 已发布</span
+          ><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></svg
+        ></a>
+        <h1><span data-t="headline">掌控每一路</span><strong data-t="accent">声音</strong></h1>
+        <p>
+          <span data-t="intro">为直播创作者打造的开源 Windows 音频路由与混音台。</span><br /><span
+            data-t="sub"
+            >在一张画布上，为 OBS、耳机和语音通话分别混音。</span
+          >
+        </p>
+        <div class="actions">
+          <a
+            class="btn primary"
+            href="https://github.com/zyzsdy/kotoa/releases/download/v0.4.0/Kotoa-Setup-0.4.0-x64.exe"
+            ><svg><use href="#win" /></svg><span data-t="windows">下载 Windows 版</span></a
+          >
+          <a class="btn" href="https://github.com/zyzsdy/kotoa/blob/main/docs/quick-start.md"
+            ><svg><use href="#book" /></svg><span data-t="guide">快速上手</span></a
+          >
+        </div>
+      </section>
+      <section class="tour" id="features">
+        <a class="shot" href="img/canvas-zh.png" target="_blank" rel="noopener">
+          <img src="img/canvas-zh.png" width="2160" height="1350" fetchpriority="high" alt="Kotoa 路由画布" />
+          <svg viewBox="0 0 24 24"><path d="M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6" /></svg>
+        </a>
+        <div class="views">
+          <button data-view="canvas" aria-pressed="true">
+            <svg viewBox="0 0 24 24">
+              <rect x="8" y="2" width="8" height="6" rx="1" />
+              <path d="M12 8v4M5 16v-4h14v4" />
+              <rect x="1" y="16" width="8" height="6" rx="1" />
+              <rect x="15" y="16" width="8" height="6" rx="1" /></svg
+            ><span data-t="canvas">路由画布</span>
+          </button>
+          <button data-view="trace" aria-pressed="false">
+            <svg viewBox="0 0 24 24">
+              <circle cx="11" cy="11" r="8" />
+              <path d="m17 17 5 5" />
+              <circle cx="11" cy="11" r="3" /></svg
+            ><span data-t="trace">逆向溯源</span>
+          </button>
+          <button data-view="live" aria-pressed="false">
+            <svg viewBox="0 0 24 24">
+              <path d="M5 3v5m0 5v8M12 3v10m0 5v3M19 3v3m0 5v10M2 8h6v5H2zm7 5h6v5H9zm7-7h6v5h-6z" /></svg
+            ><span data-t="live">直播控台</span>
+          </button>
+        </div>
+        <p id="caption" aria-live="polite" data-t="canvasText">
+          拖动连线，把音源送到不同的混音器。选中一条线，就能单独调整发送量。
+        </p>
+      </section>
+      <section class="routing wrap">
+        <div>
+          <h2 data-t="who">谁能听见什么？</h2>
+          <p data-t="try">点选一个输出，查看「日常连麦直播」场景中的声音走向。</p>
+          <p class="result" aria-live="polite" data-t="broadcast">
+            观众听到你和来宾的对话。你一开口，侧链压缩器就自动压低背景音乐。
+          </p>
+        </div>
+        <div class="diagram">
+          <div class="sources">
+            <span data-t="mic">麦克风</span><span data-t="music">背景音乐</span
+            ><span data-t="guest">来宾声音</span>
+          </div>
+          <svg viewBox="0 0 100 300" preserveAspectRatio="none" aria-hidden="true"></svg>
+          <div class="outputs">
+            <button data-out="broadcast" aria-pressed="true" data-t="obs">OBS 直播</button>
+            <button data-out="monitor" aria-pressed="false" data-t="phones">耳机监听</button>
+            <button data-out="call" aria-pressed="false" data-t="chat">语音通话</button>
+          </div>
+        </div>
+      </section>
+      <section class="details wrap">
+        <article>
+          <svg viewBox="0 0 24 24"><path d="M2 12h3l4-9 5 18 4-9h4" /></svg>
+          <h3 data-t="fx">让人声更清晰</h3>
+          <p data-t="fxText">
+            用噪声门限减少停顿时的底噪，再用 EQ 修饰音色。每路混音都能挂载独立的 VST3 或 VST2 效果器。
+          </p>
+        </article>
+        <article>
+          <svg viewBox="0 0 24 24">
+            <path d="M3 16v-4a9 9 0 0 1 18 0v4M3 13h4v8H5q-2 0-2-2zm18 0h-4v8h2q2 0 2-2z" />
+          </svg>
+          <h3 data-t="hardware">单独调节监听</h3>
+          <p data-t="hardwareText">
+            用 WASAPI 共享或独占模式监听，也可连接支持 ASIO 的专业声卡。调小耳机音量，直播间的响度保持不变。
+          </p>
+        </article>
+        <article>
+          <svg viewBox="0 0 24 24">
+            <rect x="2" y="4" width="20" height="16" rx="3" />
+            <path d="M6 9h1m4 0h2m4 0h1m-12 5h1m4 0h7" />
+          </svg>
+          <h3 data-t="controls">开播时随手控制</h3>
+          <p data-t="controlsText">
+            用置顶悬浮条看响度、推音量，或用快捷键和 Stream Deck 一键静音、切换场景。
+          </p>
+        </article>
+      </section>
+      <section id="download" class="wrap">
+        <h2 data-t="get">下载 Kotoa</h2>
+        <p>v0.4.0　·　Windows x64　·　AGPL-3.0</p>
+        <div class="actions">
+          <a
+            class="btn primary"
+            href="https://github.com/zyzsdy/kotoa/releases/download/v0.4.0/Kotoa-Setup-0.4.0-x64.exe"
+            ><svg><use href="#win" /></svg><span data-t="install">下载安装程序</span></a
+          >
+          <a
+            class="btn"
+            href="https://github.com/zyzsdy/kotoa/releases/download/v0.4.0/Kotoa-windows-x64-0.4.0.zip"
+            ><svg><use href="#down" /></svg><span data-t="zip">ZIP 解压版</span></a
+          >
+        </div>
+        <a class="more" href="https://github.com/zyzsdy/kotoa/releases/tag/v0.4.0"
+          ><span data-t="notes">版本说明、源码和 SHA-256 校验值</span><svg><use href="#arrow" /></svg
+        ></a>
+      </section>
+      <section id="faq" class="wrap">
+        <h2 data-t="faq">常见问题</h2>
+        <details>
+          <summary data-t="req">需要什么系统环境？</summary>
+          <p>
+            <span data-t="reqText"
+              >推荐 Windows 11 x64。捕获单个应用的声音需要 Windows 内部版本 20348 或更高。安装版和 ZIP
+              版都需要</span
+            >
+            <a href="https://developer.microsoft.com/microsoft-edge/webview2/">WebView2 Runtime</a
+            ><span data-t="ending">。</span>
+          </p>
+        </details>
+        <details>
+          <summary data-t="driver">接入 OBS 要安装虚拟声卡吗？</summary>
+          <p>
+            <span data-t="driverText"
+              >不需要。从 Kotoa 安装随附的 x64 OBS 插件，在 OBS 添加「Kotoa
+              音频源」，选择与画布对应的通道。最多可用四路。</span
+            >
+            <a href="https://github.com/zyzsdy/kotoa/blob/main/obs/README.md" data-t="obsDocs"
+              >OBS 配置指南</a
+            >
+          </p>
+        </details>
+        <details>
+          <summary data-t="start">第一次开播前要检查什么？</summary>
+          <p data-t="startText">
+            先调低监听音量，核对麦克风、耳机和各路输出，再确认采集与播放。用逆向溯源检查是否把来宾的声音送回了通话，最后在
+            OBS 试录一小段。
+          </p>
+        </details>
+        <details>
+          <summary data-t="update">升级后会保留场景吗？</summary>
+          <p data-t="updateText">
+            会。先退出 Kotoa，再运行新版安装程序。安装程序会沿用原目录，场景和设置保存在用户目录中。
+          </p>
+        </details>
+      </section>
+    </main>
+    <footer class="wrap">
+      <a class="brand" href="#top"><img src="mark.svg" width="28" height="28" alt="" />Kotoa</a>
+      <a href="https://github.com/zyzsdy/kotoa/blob/main/LICENSE">AGPL-3.0</a>
+      <a href="https://github.com/zyzsdy/kotoa/releases" data-t="versions">历史版本</a>
+      <a href="https://github.com/zyzsdy/kotoa/issues" data-t="issues">问题反馈</a>
+      <a href="https://github.com/zyzsdy/kotoa"
+        >GitHub <svg><use href="#arrow" /></svg
+      ></a>
+    </footer>
+  </body>
+</html>
