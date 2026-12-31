@@ -1,4 +1,4 @@
-# 0.3.0 · 音频连接与验证
+# 0.4.0 · 音频连接与验证
 
 [快速上手](quick-start.md) · [OBS 安装](../obs/README.md) · [测试驱动](../driver/README.md) · [组件许可](../THIRD_PARTY.md)
 

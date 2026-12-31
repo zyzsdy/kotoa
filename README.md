@@ -1,6 +1,6 @@
 # Kotoa
 
-**Windows x64 · 0.3.0**　[快速上手](docs/quick-start.md) · [OBS 插件](obs/README.md) · [音频后端与验证](docs/07-audio-backends.md) · [测试驱动](driver/README.md)
+**Windows x64 · 0.4.0**　[快速上手](docs/quick-start.md) · [OBS 插件](obs/README.md) · [音频后端与验证](docs/07-audio-backends.md) · [测试驱动](driver/README.md)
 
 用一张图把麦克风、音乐、游戏和连麦声音送给观众、耳机和会议软件。每个混音器都有独立的采样率、声道布局、插件链和主推子。点击目的地即可反查它实际接入的主路和侧链。
 
@@ -10,15 +10,19 @@
 
 ## 运行
 
-完整解压 `Kotoa-windows-x64-0.3.0.zip`，打开 `Kotoa\Kotoa.exe`。本工作区的打包目录为 `out\Kotoa-0.3.0`。程序需要 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。[应用音频捕获](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/)需要 Windows 内部版本 20348 或更高，推荐 Windows 11。
+**[下载 Kotoa v0.4.0 安装程序](https://github.com/zyzsdy/kotoa/releases/download/v0.4.0/Kotoa-Setup-0.4.0-x64.exe)** · [ZIP 解压版、源码和 SHA-256 校验值](https://github.com/zyzsdy/kotoa/releases/tag/v0.4.0)
+
+运行 `Kotoa-Setup-0.4.0-x64.exe`，默认安装到当前用户的 `%LOCALAPPDATA%\Programs\Kotoa`，无需管理员权限。也可以选择其他可写的空文件夹。安装完成后从开始菜单打开 Kotoa。升级时先退出 Kotoa，再运行新版安装程序，自动沿用原目录。卸载会保留场景与设置。
+
+使用 ZIP 时请完整解压，再打开 `Kotoa\Kotoa.exe`。两种方式均需要 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。[应用音频捕获](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/)需要 Windows 内部版本 20348 或更高，推荐 Windows 11。
 
 **首次在场景中使用设备时，请先确认采集或发声。** 第一次打开「日常连麦直播」时，程序会尝试绑定 Windows 默认录音设备和默认物理播放设备。请先核对设备、监听音量和发送目标。切回已配置的场景时，Kotoa 会恢复已确认且仍匹配的连接。左下角可打开[音频连接与虚拟后端](docs/screenshots/connections.png)。详细步骤见[快速上手](docs/quick-start.md)。
 
 | 场景 | 连接方式 |
 | --- | --- |
-| 仅使用物理设备、应用和 OBS（源码版） | 在左下角「音频连接」中选择「不使用虚拟音频」，也可单独关闭 ASIO。两项设置都随场景保存 |
-| 普通耳机低延迟监听（源码版） | 在「监听输出」的设备绑定里选择 [WASAPI 独占](docs/quick-start.md#用-wasapi-独占模式监听)。麦克风可单独选择共享或独占，OBS 保留独立的直播混音 |
-| 专业声卡低延迟监听（源码版） | 在[添加节点 → ASIO](docs/quick-start.md#用-asio-声卡低延迟监听)中启用 ASIO 并选择厂商 x64 驱动，读取单声道和立体声通道，配置场景采样率和缓冲 |
+| 仅使用物理设备、应用和 OBS | 在左下角「音频连接」中选择「不使用虚拟音频」，也可单独关闭 ASIO。两项设置都随场景保存 |
+| 普通耳机低延迟监听 | 在「监听输出」的设备绑定里选择 [WASAPI 独占](docs/quick-start.md#用-wasapi-独占模式监听)。麦克风可单独选择共享或独占，OBS 保留独立的直播混音 |
+| 专业声卡低延迟监听 | 在[添加节点 → ASIO](docs/quick-start.md#用-asio-声卡低延迟监听)中启用 ASIO 并选择厂商 x64 驱动，读取单声道和立体声通道，配置场景采样率和缓冲 |
 | 直播与录制 | 从 Kotoa 安装随附的 x64 插件，在 OBS 添加「Kotoa 音频源」并选 OBS 1。可用四路，无需安装虚拟声卡 |
 | 腾讯会议与直播同时使用 | 默认后端 VB-CABLE。独立安装随附的标准原包，在腾讯会议选麦克风 `CABLE Output`。默认只有人声送到会议，来宾声音进入 OBS |
 | 另需两对虚拟端点 | 自行安装 [Voicemeeter Banana](https://vb-audio.com/Voicemeeter/banana.htm)，在 Kotoa 切至 Banana。首次确认后通过 Remote API 连接 V1/V2 并接管 B1/B2 |
@@ -52,7 +56,7 @@
 拖动顶栏的 Kotoa 图标或空白区域移动窗口。把鼠标停在图标上可以查看操作名称。点击右上角的全局设置按钮可打开以下页面。
 
 - **常规**　选择浅色、深色或跟随系统，切换简体中文、English 和日本語。主题和语言默认跟随系统。也可在这里选择本机用户目录。
-- **[快捷键与外部控制](docs/shortcuts.md)**（源码版）　通过后台键盘、XInput 手柄、Stream Deck、OSC 或 WebSocket 操作混音器、插件、场景与窗口。支持按住说话、临时调整、循环和一键多动作。网络默认关闭。
+- **[快捷键与外部控制](docs/shortcuts.md)**　通过后台键盘、XInput 手柄、Stream Deck、OSC 或 WebSocket 操作混音器、插件、场景与窗口。支持按住说话、临时调整、循环和一键多动作。网络默认关闭。
 - **VST 插件**　启用或停用 VST2，管理扫描目录，查看跳过的模块及原因。添加效果器时可按厂商或分类浏览，用星标、侧链和备注筛选。参阅[插件设置和排查](docs/quick-start.md#使用-vst2-和-vst3)。
 - **[关于与更新](docs/screenshots/about.png)**　查看版本、许可与开源致谢。点击「检查更新」时才访问 [GitHub 最新正式版](https://github.com/zyzsdy/kotoa/releases/latest)，从网页重定向读取版本标签。仅提示有无更新，由用户自行下载。
 
@@ -70,7 +74,10 @@
 Push-Location 'streamdeck'
 try { npm ci; npm run pack -- --force --no-update-check } finally { Pop-Location }
 
-# 桌面、自动化测试、应用包和项目源码包
+# 构建桌面、NSIS 安装器、ZIP 解压版和项目源码包
+& '.\scripts\Build.ps1' -Package
+
+# 同时执行自动化测试
 & '.\scripts\Build.ps1' -Check -Package
 
 # 加上独立的 WDK 离线构建和未签名测试包
@@ -82,7 +89,8 @@ try { npm ci; npm run pack -- --force --no-update-check } finally { Pop-Location
 - `-SidechainPlugin '完整的本地 VST 压缩器路径'` 可额外运行已安装的外部侧链压缩器测试。该测试按 Pro-C 2 的参数名选择外部输入，其他效果器可能需要专用配置。
 - `ctest --test-dir 'build/desktop' -R '^scene-switching$' --output-on-failure` 用模拟设备和本地测试插件核对多场景实例数量、参数恢复、切换回滚和设备确认记录。
 - `ctest --test-dir 'build/desktop' -R '^vst2-host$' --output-on-failure` 使用本地构建的 VST2 和 VST3 测试插件验证扫描、外壳子插件、音频处理、播放位置及场景状态。用 `& '.\build\desktop\vst_tests.exe' '完整的插件路径' --effect 'WLM Meter Stereo'` 可在独立进程中离线检查已安装的指定效果器。
-- `-Package` 输出到 `out`。校验文件为 `SHA256SUMS.txt`。源码包包含项目代码、配置、设计和测试，依赖在构建时恢复。
+- `-Package` 需要 [NSIS 3](https://nsis.sourceforge.io/Download)（已验证 3.13）。脚本在 `.deps\nsis`、默认安装目录或 PATH 查找 `makensis.exe`。产物和 `SHA256SUMS.txt` 写入 `out`。安装器和解压版使用同一份文件清单。
+- 在未安装 Kotoa 的干净测试账户中，可单独运行 `& '.\scripts\Test-Installer.ps1' -Version '0.4.0'`。它会实际安装、升级和卸载，检查当前用户的注册表、开始菜单、文件哈希与用户文件保留情况。可用 `-PreviousSetup` 指定旧版安装程序的完整路径做跨版本验证。
 - `-Driver` 会下载 WDK NuGet 包并编译内核组件，不会安装、签名、改证书或改启动项。
 
 ### 只开发界面

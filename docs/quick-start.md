@@ -1,6 +1,9 @@
-# Kotoa 0.3.0 快速上手
+# Kotoa 0.4.0 快速上手
 
-解压整个 Windows x64 桌面包，保留 `Kotoa.exe` 旁的 `ui`、`obs` 和 `VB-CABLE` 文件夹，再启动程序。运行需要 Microsoft Edge WebView2 Runtime。只使用 OBS 时可以跳过虚拟声卡安装。
+从 [GitHub 发布页](https://github.com/zyzsdy/kotoa/releases/latest) 下载 Windows x64 安装程序，默认装到 `%LOCALAPPDATA%\Programs\Kotoa`，也可选择其他可写的空目录。从开始菜单打开 Kotoa。运行需要 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。只使用 OBS 时可以跳过虚拟声卡安装。
+
+- **升级与卸载**　先退出 Kotoa，再运行新版安装程序。安装版会沿用上次选择的目录。同版本可重新安装以修复文件。要更换安装位置，先从 Windows「设置 → 应用」卸载，再选择新目录安装。场景和设置保留在本机用户目录。
+- **ZIP 解压版**　完整解压到新文件夹后运行 `Kotoa.exe`。保留旁边的 `ui`、`obs` 和 `VB-CABLE` 等目录。改用安装版时无需复制场景，安装程序不会删除原来的解压目录。
 
 **新场景首次使用设备需确认。**  首次进入「日常连麦直播」会尝试绑定 Windows 默认录音设备和默认物理播放设备。若 Windows 默认录音设备为 Voicemeeter 混音，先核对输入来源。当前后端已接管的设备不会重复绑定。已有场景沿用自己的绑定。请先检查监听音量和目的地，需要时点右上角「紧急总静音」。正常退出后，下次启动会恢复上次场景中仍匹配的连接、已停止的端点和总静音状态。
 
@@ -184,7 +187,7 @@ ASIO 可独立于虚拟后端使用。驱动若独占设备，请避免让其他
 
 ## 快捷操作
 
-源码版支持自定义后台快捷键。打开「全局设置 → 快捷键」，也可以右键点击推子、M、S 或插件。按住说话、循环切换、手柄、Stream Deck 与局域网控制见[快捷键使用指南](shortcuts.md)。
+Kotoa 支持自定义后台快捷键。打开「全局设置 → 快捷键」，也可以右键点击推子、M、S 或插件。按住说话、循环切换、手柄、Stream Deck 与局域网控制见[快捷键使用指南](shortcuts.md)。
 
 | 操作 | 方法 |
 | --- | --- |

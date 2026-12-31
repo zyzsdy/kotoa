@@ -1,4 +1,4 @@
-# Kotoa 0.3.0 · 组件与许可
+# Kotoa 0.4.0 · 组件与许可
 
 Kotoa 本项目代码选择 [GNU Affero General Public License v3.0](LICENSE)（`AGPL-3.0-only`）。桌面包的 `licenses` 文件夹保留了运行时组件的上游声明。源码包中的版本、下载方式和校验值见 `CMakeLists.txt`、`native/PluginHost.cmake`、`obs/Plugin.cmake`、`scripts/Dependencies.ps1`、`scripts/Package.ps1` 及 `web/package-lock.json`。
 
@@ -28,4 +28,4 @@ ASIO 是 Steinberg Media Technologies GmbH 的商标。Kotoa 不附带声卡厂�
 
 构建脚本 `native/PluginHost.cmake` 在构建目录生成适配后的 FST 头文件，补齐 JUCE 使用的结构布局和操作码。脚本还生成两份调整后的 JUCE 头文件，让 VST2 的构造和回调使用同一个外壳子插件 ID，旧版处理接口在音频块长度变化时复用预分配缓冲区。VST3 扫描先读取分类，在初始化组件前排除乐器。构建不需要 Steinberg VST2 SDK。
 
-Microsoft Edge WebView2 Runtime 由系统环境提供。构建工具与 WDK 通过各自安装渠道取得。用户安装的第三方插件、预设和音频内容不包含在 Kotoa 包内。文档中的产品名称用于说明测试与互通场景。当前文件用于开发和本地验证，公开分发前还需核对完整对应源码、第三方组件声明及驱动签名。
+Microsoft Edge WebView2 Runtime 由系统环境提供。构建工具与 WDK 通过各自安装渠道取得。用户安装的第三方插件、预设和音频内容不包含在 Kotoa 包内。文档中的产品名称用于说明测试与互通场景。Windows 安装程序由 [NSIS 3.13](https://nsis.sourceforge.io/) 生成，使用 Modern UI 2 和 LZMA 压缩，许可见 [NSIS COPYING](https://nsis.sourceforge.io/License)。对应的安装脚本位于源码包的 `scripts` 目录。桌面包不含 Kotoa 实验性内核驱动。

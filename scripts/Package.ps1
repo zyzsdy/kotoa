@@ -8,6 +8,9 @@ $build = Join-Path $Root 'build\desktop'
 $out = Join-Path $Root 'out'
 $version = (Get-Content -Raw -LiteralPath (Join-Path $build 'kotoa-version.txt')).Trim()
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Missing desktop version.' }
+if ((Get-Content -Raw -LiteralPath (Join-Path $Root 'web\package.json') | ConvertFrom-Json).version -ne $version) {
+    throw 'UI and desktop versions must match.'
+}
 $app = Join-Path $out "Kotoa-$version"
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 
@@ -68,6 +71,7 @@ if ($Check) {
 }
 $installed += (Copy-Item -LiteralPath (Join-Path $Root 'build\com.zyzsdy.kotoa.streamDeckPlugin') -Destination $app -PassThru -Force).FullName
 $desktop = Write-KotoaArchive "Kotoa-windows-x64-$version.zip" $app 'Kotoa' $installed
+$setup = & (Join-Path $PSScriptRoot 'Installer.ps1') -Archive $desktop -Version $version
 $sourceFiles = @('CMakeLists.txt','.gitattributes','.gitignore','.clang-format','README.md','AGENTS.md','THIRD_PARTY.md','LICENSE',
     'streamdeck\package.json','streamdeck\package-lock.json','streamdeck\test.mjs',
     'web\index.html','web\package.json','web\package-lock.json','web\tsconfig.json',
@@ -76,13 +80,13 @@ foreach ($folder in @('engine','native','driver','obs','tests','docs','scripts',
     $path=Join-Path $Root $folder
     if (Test-Path -LiteralPath $path -PathType Container) {
         $sourceFiles += Get-ChildItem -LiteralPath $path -Recurse -File |
-          Where-Object { $_.Extension -in '.md','.h','.cpp','.cmake','.rc','.ico','.ts','.tsx','.css','.ps1','.inf','.mjs','.svg','.png' } |
+          Where-Object { $_.Extension -in '.md','.h','.cpp','.cmake','.rc','.ico','.ts','.tsx','.css','.ps1','.nsi','.inf','.mjs','.svg','.png' } |
           Select-Object -ExpandProperty FullName
     }
 }
 $sourceFiles += Get-ChildItem -LiteralPath (Join-Path $Root 'streamdeck\com.zyzsdy.kotoa.sdPlugin') -File |
     Where-Object { $_.Extension -in '.json','.html','.js','.svg','.png' } | Select-Object -ExpandProperty FullName
-$archives = @($desktop)
+$archives = @($setup,$desktop)
 $archives += Write-KotoaArchive "Kotoa-source-$version.zip" $Root "Kotoa-$version" $sourceFiles
 if ($Driver) {
     $package = Join-Path $Root 'build\driver\package'

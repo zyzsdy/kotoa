@@ -1,6 +1,6 @@
 # Kotoa 音频源 · OBS Studio x64
 
-Kotoa 0.3.0 在本机提供 OBS 1 至 OBS 4 四条独立的 48 kHz 立体声通路。插件不需要虚拟声卡。已用 Windows 版 OBS Studio 32.0.1 的 libobs 实测。请先退出 OBS，再安装或升级。
+Kotoa 0.4.0 在本机提供 OBS 1 至 OBS 4 四条独立的 48 kHz 立体声通路。插件不需要虚拟声卡。已用 Windows 版 OBS Studio 32.0.1 的 libobs 实测。请先退出 OBS，再安装或升级。
 
 ## 从 Kotoa 安装
 
